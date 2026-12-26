@@ -61,23 +61,20 @@ describe('base recortada', () => {
     expect(area(base)).toBeLessThan(0.75 * 300 * 300)
   })
 
-  it('no se rehace con miles de tramos rectos cuando deja ranuras estrechas', () => {
-    for (const ink of [flower, loose]) for (const margin of [1, 2, 3, 5]) {
-      const base = silhouette(ink, size, margin)
-      expect(base.filter((l) => l.length > 40 && l.every((q) => q.line))).toEqual([])
-    }
+  const drawings = { flor: flower, manchas: loose }
+  const cases = (margins: number[]) => (['flor', 'manchas'] as const).flatMap((name) => margins.map((margin) => ({ name, margin })))
+
+  it.each(cases([1, 2, 3, 5]))('no se rehace con miles de tramos rectos: $name, margen $margin', ({ name, margin }) => {
+    const base = silhouette(drawings[name], size, margin)
+    expect(base.filter((l) => l.length > 40 && l.every((q) => q.line))).toEqual([])
   })
 
-  it('da sólidos cerrados, enteros o divididos, y ahorra material', () => {
-    for (const ink of [flower, loose]) for (const baseMargin of [1, 3, 9]) {
-      const base = silhouette(ink, size, baseMargin)
-      const one = with_({ baseMargin, bedWidth: 400, bedDepth: 400 })
-      const [whole] = cutPieces(ink, size, one, base)
-      sound([whole])
-      expect(volume(toTriangles(whole.plate, 0.005)) / (area(base) * 5 + area(ink) * 2)).toBeCloseTo(1, 3)
-      const s = with_({ baseMargin })
-      sound(cutPieces(ink, size, s, base))
-    }
+  it.each(cases([1, 3, 9]))('da sólidos cerrados, enteros o divididos, y ahorra material: $name, margen $margin', ({ name, margin: baseMargin }) => {
+    const ink = drawings[name], base = silhouette(ink, size, baseMargin)
+    const [whole] = cutPieces(ink, size, with_({ baseMargin, bedWidth: 400, bedDepth: 400 }), base)
+    sound([whole])
+    expect(volume(toTriangles(whole.plate, 0.005)) / (area(base) * 5 + area(ink) * 2)).toBeCloseTo(1, 3)
+    sound(cutPieces(ink, size, with_({ baseMargin }), base))
   })
 
   it('solo pone pasadores donde hay material a los dos lados', () => {
