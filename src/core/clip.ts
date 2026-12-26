@@ -133,16 +133,19 @@ function tidy(loop: Loop): Loop {
   return out
 }
 
-/** Recorta los contornos a una pieza y los devuelve con el origen en su esquina inferior izquierda. */
-export function clipLoops(loops: Loop[], r: Rect, plate: { width: number; height: number }): Loop[] {
+/**
+ * Recorta los contornos a una pieza y los devuelve con el origen en su esquina inferior izquierda.
+ * Los lados que coinciden con el canto de la matriz no se tocan, salvo con `every`.
+ */
+export function clipLoops(loops: Loop[], r: Rect, plate: { width: number; height: number }, inset = CUT_INSET, every = false): Loop[] {
   const sides: [0 | 1, 1 | -1, number, boolean][] = [
-    [0, 1, r.x, r.x > 1e-9], [0, -1, r.x + r.width, r.x + r.width < plate.width - 1e-9],
-    [1, 1, r.y, r.y > 1e-9], [1, -1, r.y + r.height, r.y + r.height < plate.height - 1e-9],
+    [0, 1, r.x, every || r.x > 1e-9], [0, -1, r.x + r.width, r.x + r.width < plate.width - 1e-9],
+    [1, 1, r.y, every || r.y > 1e-9], [1, -1, r.y + r.height, r.y + r.height < plate.height - 1e-9],
   ]
   let kept = loops
   for (const [axis, sign, edge, cut] of sides) {
     if (!cut) continue
-    kept = clipHalf(kept, axis, sign, edge + sign * CUT_INSET)
+    kept = clipHalf(kept, axis, sign, edge + sign * inset)
   }
   return kept.map(tidy)
     .filter((l) => Math.abs(signedArea(flatten(l, 0.01))) > MIN_AREA)

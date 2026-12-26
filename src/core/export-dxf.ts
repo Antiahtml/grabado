@@ -1,3 +1,4 @@
+import type { Loop } from './geometry.ts'
 import { usedLoops, type Plate } from './plate.ts'
 
 /** Contornos 2D en milímetros (DXF R2000), con curvas reales. Capas: BASE y RELIEVE. */
@@ -46,22 +47,27 @@ export function toDxf(plate: Plate): string {
   const n = (v: number) => +v.toFixed(6)
   const entity = (type: string, on: string) => put(0, type, 5, handle(), 330, '1F', 100, 'AcDbEntity', 8, on)
   put(0, 'SECTION', 2, 'ENTITIES')
-  entity('LWPOLYLINE', 'BASE')
-  put(100, 'AcDbPolyline', 90, 4, 70, 1)
-  for (const [x, y] of [[0, 0], [plate.width, 0], [plate.width, plate.height], [0, plate.height]]) put(10, n(x), 20, n(y))
-  for (const i of usedLoops(plate)) {
-    for (const { line, p } of plate.loops[i]) {
+  const draw = (loop: Loop, on: string) => {
+    if (loop.every((s) => s.line) && on === 'BASE') {
+      entity('LWPOLYLINE', on)
+      put(100, 'AcDbPolyline', 90, loop.length, 70, 1)
+      for (const { p: [[x, y]] } of loop) put(10, n(x), 20, n(y))
+      return
+    }
+    for (const { line, p } of loop) {
       if (line) {
-        entity('LINE', 'RELIEVE')
+        entity('LINE', on)
         put(100, 'AcDbLine', 10, n(p[0][0]), 20, n(p[0][1]), 30, 0, 11, n(p[3][0]), 21, n(p[3][1]), 31, 0)
       } else {
-        entity('SPLINE', 'RELIEVE')
+        entity('SPLINE', on)
         put(100, 'AcDbSpline', 210, 0, 220, 0, 230, 1, 70, 8, 71, 3, 72, 8, 73, 4, 74, 0)
         for (const k of [0, 0, 0, 0, 1, 1, 1, 1]) put(40, k)
         for (const [x, y] of p) put(10, n(x), 20, n(y), 30, 0)
       }
     }
   }
+  for (const loop of plate.edges) draw(loop, 'BASE')
+  for (const i of usedLoops(plate)) draw(plate.loops[i], 'RELIEVE')
   put(0, 'ENDSEC')
   put(0, 'SECTION', 2, 'OBJECTS')
   put(0, 'DICTIONARY', 5, 'C', 330, 0, 100, 'AcDbDictionary', 281, 1, 3, 'ACAD_GROUP', 350, 'D')

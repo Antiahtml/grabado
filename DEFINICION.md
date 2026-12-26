@@ -164,3 +164,13 @@ Tres dibujos sintéticos de 1600 × 1200 píxeles, en una matriz de 300 × 225 m
 - **Comprobado:** 53 pruebas automáticas, la versión compilada, los cinco idiomas sin textos cortados en ordenador, tableta y móvil simulados, el plano en los cinco idiomas y el foco del teclado en la portada.
 - **Pendiente de probar:** móvil y tableta reales, Safari y Firefox.
 - Los extras de la matriz siguen sin fase asignada.
+
+## 16. Tipo de base (26 de diciembre de 2026)
+
+- **Completa:** el rectángulo de siempre. Es la opción por defecto.
+- **Recortada:** sigue la silueta del dibujo con un margen editable, de 3 mm por defecto. Rellena los huecos de menos de 25 mm² y las ranuras de menos de unos 2 mm, y redondea los rincones. Se puede dividir: los pasadores solo se ponen donde hay material a los dos lados, y no se crean piezas vacías.
+- **Sin base:** solo las líneas, con 5 mm de altura por defecto. No se divide, porque no hay dónde poner los pasadores. Para estampar hay que pegarla a un soporte rígido.
+- **Trozos sueltos:** la aplicación los cuenta y los marca en naranja en el despiece. No cambia el dibujo: ofrece usar la base recortada o ampliar el margen.
+- **Líneas finas sin base:** avisa si el trazo mínimo es menor de 1 mm. Ese valor es una estimación, pendiente de probar imprimiendo.
+- **Material:** muestra el volumen en macizo y el ahorro frente a la base completa. El laminador gastará menos si usa relleno parcial, así que el ahorro real puede variar.
+- **Pendiente de probar:** la impresión y la estampación de las dos opciones nuevas.

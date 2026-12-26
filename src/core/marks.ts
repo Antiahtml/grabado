@@ -14,6 +14,8 @@ export const GLYPHS: Record<string, string> = {
   S: 'afgGcd', T: 'ail', U: 'bcdef', V: 'efkj', W: 'bcefkm', X: 'hjkm', Y: 'hjl', Z: 'ajkd',
 }
 const WIDTH = 0.8, ADVANCE = 1.05, STROKE = 0.09, ARROW = 0.6
+/** Separación entre los sitios que se prueban, en milímetros. */
+const STEP = 3
 const MIN_HEIGHT = 5, MAX_HEIGHT = 14
 
 function bar(a: Point, b: Point, diagonal: boolean): Point[] {
@@ -38,15 +40,29 @@ export function label(text: string): { shapes: Point[][]; width: number } {
 
 /**
  * Código y flecha para el reverso, centrados en la pieza y legibles al darle la vuelta.
- * `border` es la franja ocupada por los pasadores. Devuelve una lista vacía si no caben.
+ * `border` es la franja ocupada por los pasadores. Si la base no es un rectángulo, `free` dice qué zonas
+ * tienen material, y se usa el sitio más centrado y grande. Devuelve una lista vacía si no caben.
  */
-export function reverseMarks(text: string, width: number, height: number, border: number): Point[][] {
+export function reverseMarks(text: string, width: number, height: number, border: number, free?: (x0: number, y0: number, x1: number, y1: number) => boolean): Point[][] {
   const { shapes, width: w } = label(text)
   const room = border + 1.5
-  const size = Math.min(MAX_HEIGHT, height - 2 * room, (width - 2 * room) / w)
+  let size = Math.min(MAX_HEIGHT, height - 2 * room, (width - 2 * room) / w), cx = width / 2, cy = height / 2
   if (size < MIN_HEIGHT) return []
+  if (free) {
+    const spots: Point[] = []
+    for (let x = room; x <= width - room; x += STEP) for (let y = room; y <= height - room; y += STEP) spots.push([x, y])
+    spots.sort((a, b) => Math.hypot(a[0] - cx, a[1] - cy) - Math.hypot(b[0] - cx, b[1] - cy)).unshift([cx, cy])
+    const fits = (k: number) => spots.find(([x, y]) => {
+      const dx = (w * k) / 2 + 1, dy = k / 2 + 1
+      return x - dx >= border && y - dy >= border && x + dx <= width - border && y + dy <= height - border && free(x - dx, y - dy, x + dx, y + dy)
+    })
+    let found = fits(size)
+    while (!found && size > MIN_HEIGHT) found = fits(size = Math.max(MIN_HEIGHT, size * 0.75))
+    if (!found) return []
+    ;[cx, cy] = found
+  }
   return shapes.map((shape) => {
-    const pts = shape.map(([x, y]): Point => [width / 2 - (x - w / 2) * size, height / 2 + (y - 0.5) * size])
+    const pts = shape.map(([x, y]): Point => [cx - (x - w / 2) * size, cy + (y - 0.5) * size])
     // El hueco se recorre en sentido horario: el material queda a la izquierda.
     return signedArea(pts) > 0 ? pts.reverse() : pts
   })

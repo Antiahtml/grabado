@@ -15,7 +15,9 @@ export const gl: Textos = {
     noScale: 'Debuxo sen escala. En vermello, os cortes; en azul, os pasadores.',
     material: 'Medidas e material',
     facts: ({ size, settings: s, pins, pinLength, hole }) => [
-      `Matriz: ${n(size.width)} × ${n(size.height)} mm, con ${n(s.base, 2)} mm de base e ${n(s.relief, 2)} mm de relevo.`,
+      s.baseStyle === 'none' ? `Matriz: ${n(size.width)} × ${n(size.height)} mm, sen base, con liñas de ${n(s.lineHeight, 2)} mm de alto.`
+        : s.baseStyle === 'outline' ? `Matriz: ${n(size.width)} × ${n(size.height)} mm, con base recortada de ${n(s.base, 2)} mm e ${n(s.relief, 2)} mm de relevo.`
+        : `Matriz: ${n(size.width)} × ${n(size.height)} mm, con ${n(s.base, 2)} mm de base e ${n(s.relief, 2)} mm de relevo.`,
       `Cama de impresión: ${n(s.bedWidth)} × ${n(s.bedDepth)} mm, con ${n(s.bedMargin)} mm de marxe por lado.`,
       pins
         ? `Pasadores: ${plural(pins, 'anaco', 'anacos')} de filamento de 1,75 mm, de ${n(pinLength)} mm de longo. Buratos de ${n(hole, 2)} mm.`
@@ -92,6 +94,24 @@ export const gl: Textos = {
   width: 'Largo',
   height: 'Alto',
   locked: 'As proporcións mantéñense sempre.',
+  baseStyle: 'Base',
+  baseStyles: { full: 'Completa', outline: 'Recortada', none: 'Sen base' },
+  baseHints: {
+    full: 'Un rectángulo enteiro baixo o debuxo.',
+    outline: 'Segue a silueta do debuxo e aforra material.',
+    none: 'Só as liñas, como un selo calado. Pégaa a un soporte ríxido para estampar.',
+  },
+  baseMargin: 'Marxe arredor do debuxo',
+  lineHeight: 'Altura das liñas',
+  usage: (cm3, saved) => `Material: uns ${n(cm3)} cm³ en macizo${saved > 0 ? `, un ${n(saved)} % menos que coa base completa` : ''}.`,
+  looseLines: (c) => `Sen base, o debuxo sae con ${plural(c, 'anaco solto', 'anacos soltos')}. En laranxa na vista Despezamento.`,
+  looseBase: (c) => `A base ten ${plural(c, 'anaco solto', 'anacos soltos')}, ademais da parte maior. En laranxa na vista Despezamento.`,
+  useOutline: 'Usar base recortada',
+  moreMargin: (mm) => `Marxe de ${n(mm)} mm`,
+  thinBare: 'Sen base, as liñas de menos de 1 mm poden romper. Convén detectalas.',
+  useBareWidth: (mm) => `Detectar desde ${n(mm)} mm`,
+  bareTooBig: 'A matriz non cabe na cama e sen base non se pode dividir. Redúcea ou usa a base recortada.',
+  bareWhole: 'Sen base, a matriz non se divide: non hai onde poñer os pasadores.',
   base: 'Grosor da base',
   relief: 'Altura do relevo',
   total: (v) => `Grosor total: ${n(v, 2)} mm`,

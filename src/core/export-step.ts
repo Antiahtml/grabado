@@ -1,5 +1,5 @@
-import { sub, unit, type Point } from './geometry.ts'
-import { plateSides, usedLoops, type Plate, type Region } from './plate.ts'
+import { contains, flatten, sub, unit, type Point } from './geometry.ts'
+import { curve, edgeWalls, type Plate, type Region } from './plate.ts'
 
 type Ring = { edge: string; forward: boolean }[]
 
@@ -23,7 +23,7 @@ export function toStep(plate: Plate, name = 'matriz'): string {
     const loop = ent(`EDGE_LOOP('',(${refs.join(',')}))`)
     return ent(`${outer ? 'FACE_OUTER_BOUND' : 'FACE_BOUND'}('',${loop},.T.)`)
   }
-  const faces: string[] = []
+  let faces: string[] = []
   const face = (surface: string, rings: Ring[], same = true) =>
     faces.push(ent(`ADVANCED_FACE('',(${rings.map((r, i) => bound(r, i === 0)).join(',')}),${surface},${same ? '.T.' : '.F.'})`))
   const reversed = (ring: Ring): Ring => [...ring].reverse().map((e) => ({ ...e, forward: !e.forward }))
@@ -59,10 +59,9 @@ export function toStep(plate: Plate, name = 'matriz'): string {
     return { bottom, top }
   }
 
-  const { width: w, height: h, base, relief } = plate
-  const rect: Point[] = [[0, 0], [w, 0], [w, h], [0, h]]
+  const { base, relief } = plate
   /** Agujeros de un canto: paredes cilíndricas y fondo plano. Devuelve sus bocas. */
-  const bores = ({ a, dir: [dx, dy], holes }: ReturnType<typeof plateSides>[number]): Ring[] => holes.map((s) => {
+  const bores = ({ a, dir: [dx, dy], holes }: ReturnType<typeof edgeWalls>[number]): Ring[] => holes.map((s) => {
     const along = dir(dx, dy, 0), out = dir(dy, -dx, 0)
     const inVector = ent(`VECTOR('',${dir(-dy, dx, 0)},1.)`)
     const spot = (u: number, deep: number): Point => [a[0] + dx * u - dy * deep, a[1] + dy * u + dx * deep]
@@ -84,28 +83,35 @@ export function toStep(plate: Plate, name = 'matriz'): string {
     face(plane(spot(s.at, s.depth), s.z, out, along), [end.arcs.map((edge) => ({ edge, forward: true }))])
     return reversed(mouth.arcs.map((edge) => ({ edge, forward: true })))
   })
-  const box = walls(rect.map((p, i) => ({ line: true, p: [p, rect[(i + 1) % 4]] })), 0, base, plateSides(plate).map(bores))
   const { shapes = [], depth = 0 } = plate.engraving ?? {}
-  const pockets = shapes.map((s) => walls(s.map((p, i) => ({ line: true, p: [p, s[(i + 1) % s.length]] })), 0, depth))
-  face(plane([0, 0], 0, down, xAxis), [box, ...pockets].map((p) => reversed(p.bottom)))
-  for (const p of pockets) face(plane([0, 0], depth, down, xAxis), [p.top])
-  const rings = new Map(usedLoops(plate).map((i) => [i, walls(plate.loops[i], base, base + relief)]))
-  for (const r of plate.raised) {
-    face(plane([0, 0], base + relief, up, xAxis), [r.outer, ...r.inner].map((i) => rings.get(i)!.top))
-  }
-  for (const r of plate.floor as Region[]) {
-    const outer = r.outer < 0 ? box.top : reversed(rings.get(r.outer)!.bottom)
-    face(plane([0, 0], base, up, xAxis), [outer, ...r.inner.map((i) => reversed(rings.get(i)!.bottom))])
-  }
+  const solids = plate.bodies.map(({ ground, raised, floor }) => {
+    faces = []
+    const all = (list: Region[]) => list.flatMap((r) => [r.outer, ...r.inner])
+    const sides = new Map(all(ground ? [ground] : []).map((i) => [i, walls(curve(plate, i), 0, base, edgeWalls(plate, curve(plate, i)).map(bores))]))
+    const rings = new Map(all(raised).map((i) => [i, walls(plate.loops[i], base, base + relief)]))
+    if (ground) {
+      const outline = flatten(curve(plate, ground.outer), 0.02)
+      const pockets = shapes.filter((s) => contains(outline, s[0]))
+        .map((s) => walls(s.map((p, i) => ({ line: true, p: [p, s[(i + 1) % s.length]] })), 0, depth))
+      face(plane([0, 0], 0, down, xAxis), [...all([ground]).map((i) => sides.get(i)!), ...pockets].map((p) => reversed(p.bottom)))
+      for (const p of pockets) face(plane([0, 0], depth, down, xAxis), [p.top])
+    } else {
+      for (const r of raised) face(plane([0, 0], 0, down, xAxis), all([r]).map((i) => reversed(rings.get(i)!.bottom)))
+    }
+    for (const r of raised) face(plane([0, 0], base + relief, up, xAxis), all([r]).map((i) => rings.get(i)!.top))
+    for (const r of floor) {
+      face(plane([0, 0], base, up, xAxis), all([r]).map((i) => (i < 0 ? sides.get(i)!.top : reversed(rings.get(i)!.bottom))))
+    }
+    return ent(`MANIFOLD_SOLID_BREP('${name}',${ent(`CLOSED_SHELL('',(${faces.join(',')}))`)})`)
+  })
 
-  const solid = ent(`MANIFOLD_SOLID_BREP('${name}',${ent(`CLOSED_SHELL('',(${faces.join(',')}))`)})`)
   const mm = ent('(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))')
   const rad = ent('(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))')
   const sr = ent('(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())')
   const accuracy = ent(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-5),${mm},'distance_accuracy_value','')`)
   const context = ent(`(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((${accuracy}))GLOBAL_UNIT_ASSIGNED_CONTEXT((${mm},${rad},${sr}))REPRESENTATION_CONTEXT('',''))`)
   const origin = ent(`AXIS2_PLACEMENT_3D('',${point([0, 0], 0)},${up},${xAxis})`)
-  const shape = ent(`ADVANCED_BREP_SHAPE_REPRESENTATION('${name}',(${origin},${solid}),${context})`)
+  const shape = ent(`ADVANCED_BREP_SHAPE_REPRESENTATION('${name}',(${[origin, ...solids].join(',')}),${context})`)
   const app = ent(`APPLICATION_CONTEXT('automotive design')`)
   ent(`APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,${app})`)
   const product = ent(`PRODUCT('${name}','${name}','',(${ent(`PRODUCT_CONTEXT('',${app},'mechanical')`)}))`)

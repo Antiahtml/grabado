@@ -15,7 +15,9 @@ export const ca: Textos = {
     noScale: 'Dibuix sense escala. En vermell, els talls; en blau, els passadors.',
     material: 'Mides i material',
     facts: ({ size, settings: s, pins, pinLength, hole }) => [
-      `Matriu: ${n(size.width)} × ${n(size.height)} mm, amb ${n(s.base, 2)} mm de base i ${n(s.relief, 2)} mm de relleu.`,
+      s.baseStyle === 'none' ? `Matriu: ${n(size.width)} × ${n(size.height)} mm, sense base, amb línies de ${n(s.lineHeight, 2)} mm d'alçada.`
+        : s.baseStyle === 'outline' ? `Matriu: ${n(size.width)} × ${n(size.height)} mm, amb base retallada de ${n(s.base, 2)} mm i ${n(s.relief, 2)} mm de relleu.`
+        : `Matriu: ${n(size.width)} × ${n(size.height)} mm, amb ${n(s.base, 2)} mm de base i ${n(s.relief, 2)} mm de relleu.`,
       `Llit d'impressió: ${n(s.bedWidth)} × ${n(s.bedDepth)} mm, amb ${n(s.bedMargin)} mm de marge per costat.`,
       pins
         ? `Passadors: ${plural(pins, 'tros', 'trossos')} de filament d'1,75 mm, de ${n(pinLength)} mm de llarg. Forats de ${n(hole, 2)} mm.`
@@ -92,6 +94,24 @@ export const ca: Textos = {
   width: 'Amplada',
   height: 'Alçada',
   locked: 'Les proporcions es mantenen sempre.',
+  baseStyle: 'Base',
+  baseStyles: { full: 'Completa', outline: 'Retallada', none: 'Sense base' },
+  baseHints: {
+    full: 'Un rectangle sencer sota el dibuix.',
+    outline: 'Segueix la silueta del dibuix i estalvia material.',
+    none: 'Només les línies, com un segell calat. Enganxa-la a un suport rígid per estampar.',
+  },
+  baseMargin: 'Marge al voltant del dibuix',
+  lineHeight: 'Alçada de les línies',
+  usage: (cm3, saved) => `Material: uns ${n(cm3)} cm³ en massís${saved > 0 ? `, un ${n(saved)} % menys que amb la base completa` : ''}.`,
+  looseLines: (c) => `Sense base, el dibuix surt amb ${plural(c, 'tros solt', 'trossos solts')}. En taronja a la vista Especejament.`,
+  looseBase: (c) => `La base té ${plural(c, 'tros solt', 'trossos solts')}, a més de la part més gran. En taronja a la vista Especejament.`,
+  useOutline: 'Fes servir la base retallada',
+  moreMargin: (mm) => `Marge de ${n(mm)} mm`,
+  thinBare: 'Sense base, les línies de menys d\'1 mm es poden trencar. Convé detectar-les.',
+  useBareWidth: (mm) => `Detecta des de ${n(mm)} mm`,
+  bareTooBig: 'La matriu no cap al llit i sense base no es pot dividir. Redueix-la o fes servir la base retallada.',
+  bareWhole: 'Sense base, la matriu no es divideix: no hi ha on posar els passadors.',
   base: 'Gruix de la base',
   relief: 'Alçada del relleu',
   total: (v) => `Gruix total: ${n(v, 2)} mm`,

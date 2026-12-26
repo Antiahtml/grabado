@@ -24,13 +24,13 @@ export interface PlanTexts {
   bed: { straight: string; turned: string; big: string }
   page: (i: number, n: number) => string
 }
-export interface PlanInput { name: string; size: Size; settings: Settings; division: Division; loops: Loop[]; texts: PlanTexts }
+export interface PlanInput { name: string; size: Size; settings: Settings; division: Division; loops: Loop[]; /** Contorno de la base recortada. */ base?: Loop[]; texts: PlanTexts }
 
 const PAGE = [595.28, 841.89] as const, MARGIN = 42, WIDTH = PAGE[0] - 2 * MARGIN
 const INK = rgb(0.11, 0.1, 0.09), SOFT = rgb(0.37, 0.35, 0.32), CUT = rgb(0.7, 0.15, 0.12), PIN = rgb(0.13, 0.4, 0.85)
 
 /** Plano de montaje en A4: las piezas por las dos caras, el material, los pasos y la lista de piezas. */
-export async function toPlan({ name, size, settings, division, loops, texts }: PlanInput): Promise<Uint8Array> {
+export async function toPlan({ name, size, settings, division, loops, base = [], texts }: PlanInput): Promise<Uint8Array> {
   const doc = await PDFDocument.create()
   doc.setTitle(`${texts.title}: ${name}`)
   doc.setCreator('Grabado')
@@ -66,15 +66,21 @@ export async function toPlan({ name, size, settings, division, loops, texts }: P
     const w = size.width * k, h = size.height * k, left = MARGIN + (WIDTH - w) / 2, bottom = y - h
     const px = (x: number) => left + (back ? size.width - x : x) * k, py = (v: number) => bottom + v * k
     if (!back) {
-      page.pushOperators(pushGraphicsState(), concatTransformationMatrix(k, 0, 0, k, left, bottom), setFillingRgbColor(0.8, 0.78, 0.74))
-      for (const loop of loops) {
-        page.pushOperators(moveTo(...loop[0].p[0]))
-        for (const { line, p } of loop) {
-          page.pushOperators(line ? lineTo(...p[3]) : appendBezierCurve(...p[1], ...p[2], ...p[3]))
+      page.pushOperators(pushGraphicsState(), concatTransformationMatrix(k, 0, 0, k, left, bottom))
+      const paint = (shape: Loop[], ...color: [number, number, number]) => {
+        page.pushOperators(setFillingRgbColor(...color))
+        for (const loop of shape) {
+          page.pushOperators(moveTo(...loop[0].p[0]))
+          for (const { line, p } of loop) {
+            page.pushOperators(line ? lineTo(...p[3]) : appendBezierCurve(...p[1], ...p[2], ...p[3]))
+          }
+          page.pushOperators(closePath())
         }
-        page.pushOperators(closePath())
+        page.pushOperators(PDFOperator.of(PDFOperatorNames.FillEvenOdd))
       }
-      page.pushOperators(PDFOperator.of(PDFOperatorNames.FillEvenOdd), popGraphicsState())
+      if (base.length) paint(base, 0.93, 0.92, 0.89)
+      if (loops.length) paint(loops, 0.8, 0.78, 0.74)
+      page.pushOperators(popGraphicsState())
     }
     const rule = (x1: number, y1: number, x2: number, y2: number, thickness: number, color = INK) =>
       page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness, color })

@@ -1,9 +1,10 @@
-import { cutPieces, divide, type Piece, type PieceLayout } from './core/division.ts'
+import { cutPieces, divide, looseParts, type Piece, type PieceLayout } from './core/division.ts'
 import { pieceFile, zipFiles, type Format, type OutputFile } from './core/files.ts'
 import { toTriangles } from './core/export-stl.ts'
-import type { Loop } from './core/geometry.ts'
+import { flatten, signedArea, type Loop } from './core/geometry.ts'
 import { checkDetail, toGray } from './core/image.ts'
 import { cropPixels, drawRotated, plateSize, rotatedSize, type Settings, type Size } from './core/settings.ts'
+import { silhouette } from './core/silhouette.ts'
 import type { Idioma } from './ui/textos/index.ts'
 import { gaussian, trace } from './core/trace.ts'
 
@@ -26,7 +27,18 @@ export interface PieceMesh {
   /** Tramos del relieve: de ellos depende lo que pesa el STEP. */
   segments: number
 }
-export interface Result extends Trace { pieces: PieceMesh[]; milliseconds: number }
+export interface Result extends Trace {
+  pieces: PieceMesh[]
+  /** Contorno de la base recortada. */
+  base?: Loop[]
+  baseStyle: Settings['baseStyle']
+  /** Partes del dibujo que salen separadas de la mayor. */
+  loose: Loop[][]
+  /** Material en cm³, con las piezas macizas, y el que llevaría con la base completa. */
+  volume: number
+  fullVolume: number
+  milliseconds: number
+}
 
 /** Qué descargar: todo (`all`), solo el plano (`plan`) o una pieza suelta, por su código. */
 export interface Job { idioma: Idioma; name: string; settings: Settings; formats: Format[]; what: 'all' | 'plan' | { code: string } }
@@ -53,6 +65,7 @@ function pixels(s: Settings) {
 }
 
 const DIVISION = [
+  'baseStyle', 'baseMargin', 'lineHeight',
   'base', 'relief', 'bedWidth', 'bedDepth', 'bedMargin', 'allowTurn', 'cutMode', 'cutsX', 'cutsY', 'pins', 'pinClearance', 'labels',
 ] as const satisfies (keyof Settings)[]
 
@@ -77,6 +90,19 @@ function outline(s: Settings): Trace {
   return value
 }
 
+let rounded: { ink: Loop[]; margin: number; value: Loop[] } | undefined
+
+/** Contorno de la base recortada; nada con los otros tipos de base. */
+function baseOf({ loops, size }: Trace, s: Settings): Loop[] | undefined {
+  if (s.baseStyle !== 'outline') return undefined
+  if (rounded?.ink !== loops || rounded.margin !== s.baseMargin) {
+    rounded = { ink: loops, margin: s.baseMargin, value: silhouette(loops, size, s.baseMargin) }
+  }
+  return rounded.value
+}
+
+const surface = (loops: Loop[]) => loops.reduce((sum, l) => sum + signedArea(flatten(l, 0.05)), 0)
+
 function mesh({ layout, plate, unlabelled }: Piece): PieceMesh {
   const triangles = toTriangles(plate, 0.02)
   const top = plate.base + plate.relief
@@ -92,20 +118,27 @@ function mesh({ layout, plate, unlabelled }: Piece): PieceMesh {
 
 function run(s: Settings): Result {
   const start = performance.now()
-  const base = outline(s)
-  const pieces = cutPieces(base.loops, base.size, s).map(mesh)
-  return { ...base, pieces, milliseconds: performance.now() - start }
+  const traced = outline(s), { loops, size } = traced
+  const base = baseOf(traced, s)
+  const cut = cutPieces(loops, size, s, base)
+  const ink = surface(loops), all = size.width * size.height
+  const volume = s.baseStyle === 'none' ? ink * s.lineHeight : (base ? surface(base) : all) * s.base + ink * s.relief
+  return {
+    ...traced, base, baseStyle: s.baseStyle, loose: s.baseStyle === 'full' ? [] : looseParts(cut), pieces: cut.map(mesh),
+    volume: volume / 1000, fullVolume: (all * s.base + ink * s.relief) / 1000, milliseconds: performance.now() - start,
+  }
 }
 
 async function output({ idioma, name, settings, formats, what }: Job): Promise<{ name: string; blob: Blob }> {
   // Todo lo que depende de la imagen se calcula antes de la primera espera: después puede cambiar.
-  const { loops, size } = outline(settings)
-  const division = divide(size, settings)
-  const pieces = cutPieces(loops, size, settings, division)
+  const traced = outline(settings), { loops, size } = traced
+  const base = baseOf(traced, settings)
+  const division = divide(size, settings, base)
+  const pieces = cutPieces(loops, size, settings, base, division)
   const divided = pieces.length > 1
   const plan = async (): Promise<OutputFile> => {
     const [{ toPlan }, { TEXTOS }] = await Promise.all([import('./core/plan.ts'), import('./ui/textos/index.ts')])
-    return { name: `${name}-plano.pdf`, bytes: await toPlan({ name, size, settings, division, loops, texts: TEXTOS[idioma].plan }) }
+    return { name: `${name}-plano.pdf`, bytes: await toPlan({ name, size, settings, division, loops, base, texts: TEXTOS[idioma].plan }) }
   }
   const only = ({ name, bytes }: OutputFile, type = 'application/octet-stream') =>
     ({ name, blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type }) })

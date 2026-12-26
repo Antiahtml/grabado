@@ -16,7 +16,9 @@ export const oc: Textos = {
     noScale: 'Dessenh sense escala. En ròi, es talhs; en blu, es passadors.',
     material: 'Mesures e materiau',
     facts: ({ size, settings: s, pins, pinLength, hole }) => [
-      `Matritz: ${n(size.width)} × ${n(size.height)} mm, damb ${n(s.base, 2)} mm de basa e ${n(s.relief, 2)} mm de relhèu.`,
+      s.baseStyle === 'none' ? `Matritz: ${n(size.width)} × ${n(size.height)} mm, sense basa, damb linhes de ${n(s.lineHeight, 2)} mm de nautada.`
+        : s.baseStyle === 'outline' ? `Matritz: ${n(size.width)} × ${n(size.height)} mm, damb basa retalhada de ${n(s.base, 2)} mm e ${n(s.relief, 2)} mm de relhèu.`
+        : `Matritz: ${n(size.width)} × ${n(size.height)} mm, damb ${n(s.base, 2)} mm de basa e ${n(s.relief, 2)} mm de relhèu.`,
       `Lhet d'impression: ${n(s.bedWidth)} × ${n(s.bedDepth)} mm, damb ${n(s.bedMargin)} mm de marge per costat.`,
       pins
         ? `Passadors: ${plural(pins, 'tròç', 'tròci')} de filament de 1,75 mm, de ${n(pinLength)} mm de long. Horats de ${n(hole, 2)} mm.`
@@ -93,6 +95,24 @@ export const oc: Textos = {
   width: 'Amplada',
   height: 'Nautada',
   locked: 'Es proporcions se mantien tostemp.',
+  baseStyle: 'Basa',
+  baseStyles: { full: 'Complèta', outline: 'Retalhada', none: 'Sense basa' },
+  baseHints: {
+    full: 'Un rectangle sancer dejós deth dessenh.',
+    outline: 'Seguís era silueta deth dessenh e estauvie materiau.',
+    none: 'Sonque es linhes, coma un sagèth calat. Pega-la a un supòrt rigid entà estampar.',
+  },
+  baseMargin: 'Marge ath torn deth dessenh',
+  lineHeight: 'Nautada des linhes',
+  usage: (cm3, saved) => `Materiau: uns ${n(cm3)} cm³ en massís${saved > 0 ? `, un ${n(saved)} % mens que damb era basa complèta` : ''}.`,
+  looseLines: (c) => `Sense basa, eth dessenh ges damb ${plural(c, 'tròç solet', 'tròci solets')}. En irange ena vista Pèces.`,
+  looseBase: (c) => `Era basa a ${plural(c, 'tròç solet', 'tròci solets')}, ath delà dera part mès grana. En irange ena vista Pèces.`,
+  useOutline: 'Usar basa retalhada',
+  moreMargin: (mm) => `Marge de ${n(mm)} mm`,
+  thinBare: 'Sense basa, es linhes de mens de 1 mm se pòden trincar. Cau detectar-les.',
+  useBareWidth: (mm) => `Detectar des de ${n(mm)} mm`,
+  bareTooBig: 'Era matritz non cap en lhet e sense basa non se pòt dividir. Redusís-la o usa era basa retalhada.',
+  bareWhole: 'Sense basa, era matritz non se dividís: non i a a on méter es passadors.',
   base: 'Grossor dera basa',
   relief: 'Nautada deth relhèu',
   total: (v) => `Grossor totau: ${n(v, 2)} mm`,

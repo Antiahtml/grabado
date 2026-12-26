@@ -17,7 +17,9 @@ export const eu: Textos = {
     noScale: 'Marrazkia ez dago eskalan. Gorriz, ebakiak; urdinez, ziriak.',
     material: 'Neurriak eta materiala',
     facts: ({ size, settings: s, pins, pinLength, hole }) => [
-      `Matrizea: ${n(size.width)} × ${n(size.height)} mm. Oinarria: ${n(s.base, 2)} mm. Erliebea: ${n(s.relief, 2)} mm.`,
+      s.baseStyle === 'none' ? `Matrizea: ${n(size.width)} × ${n(size.height)} mm. Oinarririk gabe. Lerroen altuera: ${n(s.lineHeight, 2)} mm.`
+        : s.baseStyle === 'outline' ? `Matrizea: ${n(size.width)} × ${n(size.height)} mm. Oinarri moztua: ${n(s.base, 2)} mm. Erliebea: ${n(s.relief, 2)} mm.`
+        : `Matrizea: ${n(size.width)} × ${n(size.height)} mm. Oinarria: ${n(s.base, 2)} mm. Erliebea: ${n(s.relief, 2)} mm.`,
       `Inprimatzeko ohea: ${n(s.bedWidth)} × ${n(s.bedDepth)} mm. Alde bakoitzeko marjina: ${n(s.bedMargin)} mm.`,
       pins
         ? `Ziriak: 1,75 mm-ko filamentuaren ${zenbat(pins, 'zati')}. Luzera: ${n(pinLength)} mm. Zuloak: ${n(hole, 2)} mm.`
@@ -94,6 +96,24 @@ export const eu: Textos = {
   width: 'Zabalera',
   height: 'Altuera',
   locked: 'Proportzioak beti mantentzen dira.',
+  baseStyle: 'Oinarria',
+  baseStyles: { full: 'Osoa', outline: 'Moztua', none: 'Gabe' },
+  baseHints: {
+    full: 'Laukizuzen oso bat marrazkiaren azpian.',
+    outline: 'Marrazkiaren siluetari jarraitzen dio eta materiala aurrezten du.',
+    none: 'Lerroak bakarrik, zigilu kalatu bat bezala. Itsatsi euskarri zurrun batera estanpatzeko.',
+  },
+  baseMargin: 'Marrazkiaren inguruko marjina',
+  lineHeight: 'Lerroen altuera',
+  usage: (cm3, saved) => `Materiala: ${n(cm3)} cm³ inguru, trinkoa${saved > 0 ? `, oinarri osoarekin baino % ${n(saved)} gutxiago` : ''}.`,
+  looseLines: (c) => `Oinarririk gabe, marrazkiak honela irteten da: ${zenbat(c, 'zati solte')}. Laranjaz Piezak ikuspegian.`,
+  looseBase: (c) => `Oinarriak, zati handienaz gain: ${zenbat(c, 'zati solte')}. Laranjaz Piezak ikuspegian.`,
+  useOutline: 'Erabili oinarri moztua',
+  moreMargin: (mm) => `${n(mm)} mm-ko marjina`,
+  thinBare: 'Oinarririk gabe, 1 mm baino gutxiagoko lerroak hauts daitezke. Komeni da detektatzea.',
+  useBareWidth: (mm) => `Detektatu ${n(mm)} mm-tik`,
+  bareTooBig: 'Matrizea ez da ohean sartzen, eta oinarririk gabe ezin da zatitu. Txikitu edo erabili oinarri moztua.',
+  bareWhole: 'Oinarririk gabe, matrizea ez da zatitzen: ez dago ziriak jartzeko lekurik.',
   base: 'Oinarriaren lodiera',
   relief: 'Erliebearen altuera',
   total: (v) => `Lodiera osoa: ${n(v, 2)} mm`,

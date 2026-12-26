@@ -20,6 +20,12 @@ export interface Settings {
   crop: Crop
   /** Lado mayor de la matriz, en milímetros. */
   longSide: number
+  /** Rectángulo entero, silueta alrededor del dibujo o nada: solo las líneas. */
+  baseStyle: 'full' | 'outline' | 'none'
+  /** Lo que sobresale la base recortada alrededor del dibujo. */
+  baseMargin: number
+  /** Altura de las líneas cuando no hay base. */
+  lineHeight: number
   base: number
   relief: number
   /** Trazo más fino que se puede imprimir, en milímetros. */
@@ -45,7 +51,7 @@ export const FULL: Crop = { x: 0, y: 0, w: 1, h: 1 }
 export const DEFAULTS: Settings = {
   threshold: 128, brightness: 0, contrast: 0, ...DEFAULT_FIT, minArea: 0.1,
   invert: false, mirror: true, rotation: 0, crop: FULL,
-  longSide: 150, base: 3, relief: 2, minWidth: 0.5, thicken: false,
+  longSide: 150, baseStyle: 'full', baseMargin: 3, lineHeight: 5, base: 3, relief: 2, minWidth: 0.5, thicken: false,
   bedWidth: 256, bedDepth: 256, bedMargin: 5, allowTurn: true,
   cutMode: 'grid', cutsX: [], cutsY: [], pins: true, pinClearance: 0.2, labels: true,
 }
@@ -54,9 +60,11 @@ export const DEFAULTS: Settings = {
 export const LIMITS = {
   threshold: { min: 1, max: 254 }, brightness: { min: -100, max: 100 }, contrast: { min: -100, max: 100 },
   blur: { min: 0, max: 6 }, tolerance: { min: 0.1, max: 2 }, minArea: { min: 0, max: 10 }, rotation: { min: 0, max: 360 },
-  longSide: { min: 20, max: 2000 }, base: { min: 0.6, max: 30 }, relief: { min: 0.4, max: 15 }, minWidth: { min: 0.1, max: 3 },
+  longSide: { min: 20, max: 2000 }, baseMargin: { min: 1, max: 20 }, lineHeight: { min: 1, max: 45 }, base: { min: 0.6, max: 30 }, relief: { min: 0.4, max: 15 }, minWidth: { min: 0.1, max: 3 },
   bedWidth: { min: 80, max: 1000 }, bedDepth: { min: 80, max: 1000 }, bedMargin: { min: 0, max: 25 }, pinClearance: { min: 0, max: 1 },
 } as const
+
+export const thickness = (s: Settings) => (s.baseStyle === 'none' ? s.lineHeight : s.base + s.relief)
 
 export interface Size { width: number; height: number }
 

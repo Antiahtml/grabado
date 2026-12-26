@@ -15,7 +15,9 @@ const plan: PlanTexts = {
   noScale: 'Dibujo sin escala. En rojo, los cortes; en azul, los pasadores.',
   material: 'Medidas y material',
   facts: ({ size, settings: s, pins, pinLength, hole }) => [
-    `Matriz: ${n(size.width)} × ${n(size.height)} mm, con ${n(s.base, 2)} mm de base y ${n(s.relief, 2)} mm de relieve.`,
+      s.baseStyle === 'none' ? `Matriz: ${n(size.width)} × ${n(size.height)} mm, sin base, con líneas de ${n(s.lineHeight, 2)} mm de alto.`
+        : s.baseStyle === 'outline' ? `Matriz: ${n(size.width)} × ${n(size.height)} mm, con base recortada de ${n(s.base, 2)} mm y ${n(s.relief, 2)} mm de relieve.`
+        : `Matriz: ${n(size.width)} × ${n(size.height)} mm, con ${n(s.base, 2)} mm de base y ${n(s.relief, 2)} mm de relieve.`,
     `Cama de impresión: ${n(s.bedWidth)} × ${n(s.bedDepth)} mm, con ${n(s.bedMargin)} mm de margen por lado.`,
     pins
       ? `Pasadores: ${plural(pins, 'trozo', 'trozos')} de filamento de 1,75 mm, de ${n(pinLength)} mm de largo. Agujeros de ${n(hole, 2)} mm.`
@@ -95,6 +97,24 @@ export const es = {
   width: 'Ancho',
   height: 'Alto',
   locked: 'Las proporciones se mantienen siempre.',
+  baseStyle: 'Base',
+  baseStyles: { full: 'Completa', outline: 'Recortada', none: 'Sin base' },
+  baseHints: {
+    full: 'Un rectángulo entero bajo el dibujo.',
+    outline: 'Sigue la silueta del dibujo y ahorra material.',
+    none: 'Solo las líneas, como un sello calado. Pégala a un soporte rígido para estampar.',
+  },
+  baseMargin: 'Margen alrededor del dibujo',
+  lineHeight: 'Altura de las líneas',
+  usage: (cm3: number, saved: number) => `Material: unos ${n(cm3)} cm³ en macizo${saved > 0 ? `, un ${n(saved)} % menos que con la base completa` : ''}.`,
+  looseLines: (c: number) => `Sin base, el dibujo sale con ${plural(c, 'trozo suelto', 'trozos sueltos')}. En naranja en la vista Despiece.`,
+  looseBase: (c: number) => `La base tiene ${plural(c, 'trozo suelto', 'trozos sueltos')}, además de la parte mayor. En naranja en la vista Despiece.`,
+  useOutline: 'Usar base recortada',
+  moreMargin: (mm: number) => `Margen de ${n(mm)} mm`,
+  thinBare: 'Sin base, las líneas de menos de 1 mm pueden romperse. Conviene detectarlas.',
+  useBareWidth: (mm: number) => `Detectar desde ${n(mm)} mm`,
+  bareTooBig: 'La matriz no cabe en la cama y sin base no se puede dividir. Redúcela o usa la base recortada.',
+  bareWhole: 'Sin base, la matriz no se divide: no hay dónde poner los pasadores.',
   base: 'Grosor de la base',
   relief: 'Altura del relieve',
   total: (v: number) => `Grosor total: ${n(v, 2)} mm`,

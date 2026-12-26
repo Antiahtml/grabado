@@ -53,6 +53,7 @@ export function readSettings(raw: unknown): Settings {
       out[key] = Math.min(max, Math.max(min, v))
     }
   }
+  if (from.baseStyle === 'outline' || from.baseStyle === 'none') out.baseStyle = from.baseStyle
   if (from.cutMode === 'manual') out.cutMode = 'manual'
   for (const key of ['cutsX', 'cutsY']) {
     const cuts = from[key]

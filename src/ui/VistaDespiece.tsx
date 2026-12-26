@@ -49,6 +49,8 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
   const k = drag ? Math.min(drag.k, room) : room
   const w = size.width * k, h = size.height * k
   const ink = useMemo(() => inkPath(result.loops), [result.loops])
+  const base = useMemo(() => result.base && inkPath(result.base), [result.base])
+  const loose = useMemo(() => inkPath(result.loose.flat()), [result.loose])
   const plateWidth = result.size.width
 
   useEffect(() => {
@@ -58,9 +60,18 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
     c.height = Math.round(h * dpr)
     const s = c.width / plateWidth
     ctx.setTransform(s, 0, 0, -s, 0, c.height)
-    ctx.fillStyle = '#a3a3a3'
+    if (base) {
+      ctx.fillStyle = '#fff'
+      ctx.fill(base, 'evenodd')
+      ctx.strokeStyle = '#1a1a1a'
+      ctx.lineWidth = 1.5 / (s / dpr)
+      ctx.stroke(base)
+    }
+    ctx.fillStyle = result.baseStyle === 'none' ? '#4a4a4a' : '#a3a3a3'
     ctx.fill(ink, 'evenodd')
-  }, [ink, w, h, plateWidth])
+    ctx.fillStyle = '#e8590c'
+    ctx.fill(loose, 'evenodd')
+  }, [ink, base, loose, result.baseStyle, w, h, plateWidth])
 
   const cuts = [
     ...division.cutsX.map((at, index) => ({ axis: 'x' as const, index, at, px: at * k, from: at, max: size.width })),
@@ -134,7 +145,7 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
   return (
     <div className="lienzo" ref={ref}>
       <div className="cama" style={{ width: bw * k, height: bh * k }} />
-      <div className={resizing ? 'hoja ajustando' : 'hoja'} style={{ width: w, height: h }}>
+      <div className={`hoja ${resizing ? 'ajustando' : ''} ${result.baseStyle === 'full' ? '' : 'calada'}`} style={{ width: w, height: h }}>
         <canvas ref={canvas} aria-hidden="true" />
         <svg ref={svg} className={tool ? 'despiece cortando' : 'despiece'} {...placing} width={w} height={h} role="group" aria-label={t.piecesAlt(division.pieces.length)}>
           {division.pieces.map((p) => {

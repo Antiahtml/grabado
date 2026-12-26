@@ -3,7 +3,7 @@ import { addCut, bedScale, divide, gridCuts, moveCut, pinHole, placeCut, pinLeng
 import { PRINTERS } from '../core/printers.ts'
 import { HEAVY_STEP, slug, FORMATS, type Format } from '../core/files.ts'
 import { packProject, PROJECT_EXTENSION, ProjectError, unpackProject } from '../core/project.ts'
-import { DEFAULTS, FULL, LIMITS, plateSize, type Settings } from '../core/settings.ts'
+import { DEFAULTS, FULL, LIMITS, plateSize, thickness, type Settings } from '../core/settings.ts'
 import { Casilla, Deslizador, Grupo, Medida, SelectorIdioma, Titulo } from './controles.tsx'
 import { decode } from './decode.ts'
 import { cambiarIdioma, idiomaInicial, t, type Idioma } from './textos/index.ts'
@@ -20,6 +20,8 @@ type Step = Pick<Settings, 'cutMode' | 'cutsX' | 'cutsY' | 'longSide'>
 type Section = (typeof SECTIONS)[number]
 /** Por encima de este tamaño de píxel, la falta de resolución empieza a notarse en la estampa. */
 const COARSE_PIXEL = 0.25
+/** Por debajo de este grosor, en milímetros, una línea sin base se rompe con facilidad. */
+const BARE_WIDTH = 1
 const LONG_SIDE = LIMITS.longSide
 /** Lo que ocupa cada tramo del relieve en un STEP, en MB. */
 const STEP_MB = 1.5e-3
@@ -168,7 +170,11 @@ export function App() {
   const empty = result && !result.loops.length
   const full = result && !empty && result.loops.length === 1 && coversAll(result.loops[0], result.size)
 
-  const division = divide(size, s)
+  const bare = s.baseStyle === 'none'
+  // Mientras se recalcula, la silueta puede ser de otro tamaño: entonces no se usa.
+  const fresh = result?.baseStyle === s.baseStyle && Math.abs(result.size.width - size.width) < 1e-6 && Math.abs(result.size.height - size.height) < 1e-6
+  const base = fresh ? result.base : undefined
+  const division = divide(size, s, base)
   const { pieces } = division
   const divided = pieces.length > 1
   const manual = s.cutMode === 'manual'
@@ -236,12 +242,20 @@ export function App() {
     if (result.gaps) notices.push({ key: 'gaps', text: t.gaps(result.gaps, s.minWidth) })
     if (result.pixelMm > COARSE_PIXEL) notices.push({ key: 'res', text: t.lowRes(result.pixelMm) })
     const big = pieces.filter((p) => !p.fits).map((p) => p.code)
-    if (big.length) notices.push({ key: 'big', text: t.tooBig(big) })
+    if (big.length && bare) notices.push({ key: 'big', text: t.bareTooBig, action: [t.useOutline, () => set({ baseStyle: 'outline' })] })
+    else if (big.length) notices.push({ key: 'big', text: t.tooBig(big) })
+    if (fresh && result.loose.length) {
+      const wider = Math.min(LIMITS.baseMargin.max, s.baseMargin + 2)
+      notices.push(bare
+        ? { key: 'loose', text: t.looseLines(result.loose.length), action: [t.useOutline, () => set({ baseStyle: 'outline' })] }
+        : { key: 'loose', text: t.looseBase(result.loose.length), ...(wider > s.baseMargin && { action: [t.moreMargin(wider), () => set({ baseMargin: wider })] as [string, () => void] }) })
+    }
+    if (bare && s.minWidth < BARE_WIDTH) notices.push({ key: 'bare', text: t.thinBare, action: [t.useBareWidth(BARE_WIDTH), () => set({ minWidth: BARE_WIDTH })] })
     if (divided && s.pins && thinForPins(s)) {
       notices.push({ key: 'base', text: s.base < pinHole(s) + 0.6 ? t.noPinsBase(s.base) : t.thinBase(s.base), action: [t.useBase, () => set({ base: 5 })] })
     } else if (division.pinsImpossible) notices.push({ key: 'pins', text: t.noPinsSize })
-    const bare = result.pieces.filter((p) => p.unlabelled).map((p) => p.layout.code)
-    if (bare.length) notices.push({ key: 'labels', text: t.unlabelled(bare) })
+    const unlabelled = result.pieces.filter((p) => p.unlabelled).map((p) => p.layout.code)
+    if (unlabelled.length) notices.push({ key: 'labels', text: t.unlabelled(unlabelled) })
     if (!s.mirror) notices.push({ key: 'mirror', text: t.mirrorOff })
     if (!notices.length) notices.push({ key: 'ok', kind: 'ok', text: t.fine })
   }
@@ -269,8 +283,8 @@ export function App() {
           {view === 'image' && result && <VistaEstampa result={result} mirror={s.mirror} marks={marks} />}
           {view === 'pieces' && result && (
             <VistaDespiece
-              result={result} size={size} division={division} onMove={manual ? move : undefined}
-              onGrab={remember} onRemove={removeCut} tool={manual || tool === 'size' ? tool : undefined}
+              result={result} size={size} division={division} onMove={manual && !bare ? move : undefined}
+              onGrab={remember} onRemove={removeCut} tool={tool === 'size' || (manual && !bare) ? tool : undefined}
               bed={{ width: s.bedWidth, height: s.bedDepth }} bedScale={bedScale(size, s)}
               onScale={(factor) => {
                 const long = s.longSide * factor
@@ -288,7 +302,7 @@ export function App() {
           <div className="camaras" role="group" aria-label={t.viewsTools}>
             <button type="button" aria-pressed={tool === 'size'} onClick={() => setTool('size')}>{t.toolSize}</button>
             {(['x', 'y'] as const).map((axis) => (
-              <button key={axis} type="button" aria-pressed={manual && tool === axis} onClick={(e) => chooseTool(axis, !e.detail)}>
+              <button key={axis} type="button" disabled={bare} aria-pressed={!bare && manual && tool === axis} onClick={(e) => chooseTool(axis, !e.detail)}>
                 {axis === 'x' ? t.addX : t.addY}
               </button>
             ))}
@@ -297,7 +311,7 @@ export function App() {
           </div>
         )}
         <div className="pie">
-          <strong>{t.measures(size.width, size.height, s.base + s.relief)}</strong>
+          <strong>{t.measures(size.width, size.height, thickness(s))}</strong>
           {view === 'image' && <Casilla label={t.marks} checked={marks} onChange={setMarks} />}
           {view === 'pieces' && <span>{t.piecesSide}</span>}
           {view === 'plate' && divided && <Casilla label={t.apart} checked={apart} onChange={setApart} />}
@@ -334,11 +348,23 @@ export function App() {
             <Medida label={t.height} value={size.height} {...limits('height')} step={0.1} unit="mm" onChange={setSide('height')} />
           </div>
           <p className="ayuda">{t.locked}</p>
-          <div className="par">
+          <div className="medida">
+            <span id="tipo-base">{t.baseStyle}</span>
+            <div className="trio" role="group" aria-labelledby="tipo-base">
+              {(['full', 'outline', 'none'] as const).map((b) => (
+                <button key={b} type="button" aria-pressed={s.baseStyle === b} onClick={() => set({ baseStyle: b })}>{t.baseStyles[b]}</button>
+              ))}
+            </div>
+          </div>
+          <p className="ayuda">{t.baseHints[s.baseStyle]}</p>
+          {s.baseStyle === 'outline' && <Medida label={t.baseMargin} value={s.baseMargin} {...LIMITS.baseMargin} step={0.5} unit="mm" onChange={(baseMargin) => set({ baseMargin })} />}
+          {bare && <Medida label={t.lineHeight} value={s.lineHeight} {...LIMITS.lineHeight} step={0.1} unit="mm" onChange={(lineHeight) => set({ lineHeight })} />}
+          {!bare && <div className="par">
             <Medida label={t.base} value={s.base} {...LIMITS.base} step={0.1} unit="mm" onChange={(base) => set({ base })} />
             <Medida label={t.relief} value={s.relief} {...LIMITS.relief} step={0.1} unit="mm" onChange={(relief) => set({ relief })} />
-          </div>
-          <p className="ayuda">{t.total(s.base + s.relief)}</p>
+          </div>}
+          {!bare && <p className="ayuda">{t.total(s.base + s.relief)}</p>}
+          {fresh && !empty && <p className="ayuda">{t.usage(result.volume, Math.round(100 * (1 - result.volume / result.fullVolume)))}</p>}
           <Casilla label={t.mirror} checked={s.mirror} onChange={(mirror) => set({ mirror })} hint={t.mirrorHint} />
         </Grupo>
         <Grupo id="division" active={section} title={t.division}>
@@ -360,6 +386,8 @@ export function App() {
           <Medida label={t.bedMargin} value={s.bedMargin} {...LIMITS.bedMargin} step={0.5} unit="mm" onChange={(bedMargin) => set({ bedMargin })} />
           <p className="ayuda">{t.bedMarginHint}</p>
           <Casilla label={t.allowTurn} checked={s.allowTurn} onChange={(allowTurn) => set({ allowTurn })} />
+          {bare ? <p className="ayuda">{t.bareWhole}</p> : (
+            <>
           <div className="par" role="group" aria-label={t.cutMode}>
             {(['grid', 'manual'] as const).map((m) => (
               <button key={m} type="button" aria-pressed={s.cutMode === m} onClick={() => setMode(m)}>{t.cutModes[m]}</button>
@@ -371,6 +399,8 @@ export function App() {
               {cutRows('x')}
               {cutRows('y')}
               <button type="button" onClick={() => { remember(); set(gridCuts(size, s)) }}>{t.resetCuts}</button>
+            </>
+          )}
             </>
           )}
           {divided && (

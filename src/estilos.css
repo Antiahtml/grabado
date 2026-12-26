@@ -94,6 +94,8 @@ header { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; pad
 .marco { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; overflow: hidden; }
 .lienzo { position: absolute; inset: 34px 48px 24px; display: grid; place-items: center; }
 .hoja { position: relative; background: #fff; box-shadow: 3px 5px 0 #0004; }
+/* Sin base completa, lo gris no se imprime. */
+.hoja.calada { background: #cfd3cd; }
 .hoja canvas { display: block; width: 100%; height: 100%; }
 .lienzo > * { grid-area: 1 / 1; }
 /* Cama de la impresora, a la misma escala que la matriz. */
@@ -142,6 +144,8 @@ aside { min-height: 0; overflow-y: auto; padding: 6px 20px 30px 12px; display: f
 .deslizador input[type='range'] { width: 100%; height: 28px; margin: 0; accent-color: var(--tinta); }
 input[type='number'] { width: 80px; }
 .medida { display: flex; flex-direction: column; gap: 3px; }
+.trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
+.trio button { padding: 7px 4px; }
 .par, .cuatro { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: end; }
 .par button { height: 100%; }
 .medida select { width: 100%; }
