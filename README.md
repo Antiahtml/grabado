@@ -2,6 +2,8 @@
 
 Aplicación web que convierte un dibujo en una matriz de estampación en relieve, lista para imprimir en 3D. Funciona como el linóleo: las zonas oscuras quedan en relieve y reciben la tinta.
 
+**Úsala aquí: [antiahtml.github.io/grabado](https://antiahtml.github.io/grabado/)**
+
 ![Un dibujo dividido en seis piezas, con los cortes y los pasadores](docs/captura.jpg)
 
 ## Qué hace

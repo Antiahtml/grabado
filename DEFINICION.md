@@ -73,6 +73,7 @@ Aplicación web que convierte imágenes en matrices de estampación en relieve p
 - Todo se procesa en el navegador: las imágenes no salen del dispositivo.
 - La carpeta permanece en iCloud Drive. Se intentará que las dependencias no se sincronicen.
 - Repositorio público en GitHub desde el 26 de diciembre de 2026.
+- Web publicada en GitHub Pages. Se actualiza sola con cada cambio que se sube a `main`, si pasan las pruebas.
 - Licencia MIT.
 
 ## 9. Diseño
