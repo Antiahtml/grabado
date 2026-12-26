@@ -3,7 +3,7 @@ import { pieceFile, zipFiles, type Format, type OutputFile } from './core/files.
 import { toTriangles } from './core/export-stl.ts'
 import { flatten, signedArea, type Loop } from './core/geometry.ts'
 import { checkDetail, toGray } from './core/image.ts'
-import { cropPixels, drawRotated, plateSize, rotatedSize, type Settings, type Size } from './core/settings.ts'
+import { cropPixels, drawRotated, placement, plateSize, rotatedSize, type Settings, type Size } from './core/settings.ts'
 import { silhouette } from './core/silhouette.ts'
 import type { Idioma } from './ui/textos/index.ts'
 import { buildPlate } from './core/plate.ts'
@@ -33,8 +33,13 @@ export interface Result extends Trace {
   pieces: PieceMesh[]
   /** Contorno de la base recortada o de las uniones. */
   base?: Loop[]
-  /** Distancia, en milímetros, que salva cada unión entre trozos sueltos. */
+  /** Distancia, en milímetros, que salva cada unión automática y cada una hecha a mano. */
   joints: number[]
+  spans: number[]
+  /** Uniones hechas a mano que no tocan ninguna línea. */
+  idle: number[]
+  /** No se han podido fundir las uniones con las líneas. */
+  unfused: boolean
   baseStyle: Settings['baseStyle']
   /** Partes del dibujo que salen separadas de la mayor. */
   loose: Loop[][]
@@ -69,7 +74,7 @@ function pixels(s: Settings) {
 }
 
 const DIVISION = [
-  'baseStyle', 'baseMargin', 'lineHeight', 'joinLoose', 'joinHeight', 'faceDown',
+  'baseStyle', 'baseMargin', 'lineHeight', 'joinLoose', 'joinHeight', 'bars', 'barWidth', 'faceDown',
   'base', 'relief', 'bedWidth', 'bedDepth', 'bedMargin', 'allowTurn', 'cutMode', 'cutsX', 'cutsY', 'pins', 'pinClearance', 'labels',
 ] as const satisfies (keyof Settings)[]
 
@@ -96,11 +101,16 @@ function outline(s: Settings): Trace {
 
 let rounded: { ink: Loop[]; margin: number; value: Loop[] } | undefined
 
-let joined: { ink: Loop[]; value: Joints } | undefined
+let joined: { ink: Loop[]; key: string; value: Joints } | undefined
 
 function jointsOf({ loops, size }: Trace, s: Settings): Joints | undefined {
-  if (s.baseStyle !== 'none' || !s.joinLoose) return undefined
-  if (joined?.ink !== loops) joined = { ink: loops, value: findJoints(buildPlate(loops, { ...size, base: 0, relief: s.lineHeight }, [])) }
+  if (s.baseStyle !== 'none' || !(s.joinLoose || s.bars.length)) return undefined
+  const { toPlate } = placement(source!, s)
+  const strips = s.bars.map(([x1, y1, x2, y2]) => ({ a: toPlate([x1, y1]), b: toPlate([x2, y2]), width: s.barWidth }))
+  const key = JSON.stringify([strips, s.joinLoose])
+  if (joined?.ink !== loops || joined.key !== key) {
+    joined = { ink: loops, key, value: findJoints(buildPlate(loops, { ...size, base: 0, relief: s.lineHeight }, []), strips, s.joinLoose) }
+  }
   return joined.value
 }
 
@@ -135,11 +145,12 @@ function run(s: Settings): Result {
   const traced = outline(s), { loops, size } = traced
   const base = baseOf(traced, s)
   const cut = cutPieces(loops, size, s, base)
-  const fused = cut[0]?.plate.fused
+  const fused = cut[0]?.plate.fused, joints = jointsOf(traced, s)
   const ink = surface(loops), all = size.width * size.height
   const volume = s.baseStyle === 'none' ? ink * s.lineHeight + (fused ? fused.area * fused.height : 0) : (base ? surface(base) : all) * s.base + ink * s.relief
   return {
-    ...traced, base: s.baseStyle === 'none' && !fused ? undefined : base, joints: fused ? jointsOf(traced, s)!.gaps : [], baseStyle: s.baseStyle, loose: s.baseStyle === 'full' ? [] : looseParts(cut), pieces: cut.map(mesh),
+    ...traced, base: s.baseStyle === 'none' && !fused ? undefined : base, joints: fused ? joints!.gaps : [], spans: fused ? joints!.spans : [], idle: joints?.idle ?? [],
+    unfused: Boolean(joints?.loops.length && !fused), baseStyle: s.baseStyle, loose: s.baseStyle === 'full' ? [] : looseParts(cut), pieces: cut.map(mesh),
     volume: volume / 1000, fullVolume: (all * s.base + ink * s.relief) / 1000, milliseconds: performance.now() - start,
   }
 }

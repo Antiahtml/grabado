@@ -24,18 +24,29 @@ const CLEAR = 5e-4
 export interface Joints {
   /** Contornos de las uniones, con lados rectos. */
   loops: Loop[]
-  /** Distancia que salva cada unión, en milímetros. */
+  /** Distancia que salva cada unión automática, en milímetros. */
   gaps: number[]
+  /** Tramo más largo sin líneas debajo de cada unión hecha a mano. */
+  spans: number[]
+  /** Uniones hechas a mano que no tocan ninguna línea: no se añaden. */
+  idle: number[]
 }
+
+/** Unión hecha a mano: de un punto a otro, con los extremos redondos. En milímetros. */
+export interface Strip { a: Point; b: Point; width: number }
 
 /** Partes del dibujo que no se tocan: cada una con su borde y sus huecos. */
 const partsOf = (plate: Plate) => plate.raised.map((r) => [r.outer, ...r.inner].map((i) => plate.loops[i]))
 
-/** Une todos los trozos con el menor recorrido posible: cada uno con el que tiene más cerca. */
-export function findJoints(plate: Plate): Joints {
+/**
+ * Junta las uniones hechas a mano y, con `auto`, une los trozos que sigan sueltos con el menor recorrido
+ * posible: cada uno con el que tiene más cerca.
+ */
+export function findJoints(plate: Plate, strips: Strip[] = [], auto = true): Joints {
   const parts = partsOf(plate).map((loops) => ({ loops, area: signedArea(flatten(loops[0], 0.05)) }))
     .sort((a, b) => b.area - a.area).map((p) => p.loops)
-  if (parts.length < 2) return { loops: [], gaps: [] }
+  const spans: number[] = [], idle: number[] = []
+  if (!parts.length || (!strips.length && (!auto || parts.length < 2))) return { loops: [], gaps: [], spans, idle }
   const cell = Math.max(MIN_CELL, Math.max(plate.width, plate.height) / CELLS), rounding = Math.max(ROUNDING, 3 * cell), pad = rounding + 3 * cell
   const w = Math.ceil((plate.width + 2 * pad) / cell), h = Math.ceil((plate.height + 2 * pad) / cell)
   const own = new Int32Array(w * h)
@@ -70,7 +81,34 @@ export function findJoints(plate: Plate): Joints {
   const root = (i: number): number => (group[i] === i ? i : (group[i] = root(group[i])))
   const field = new Float64Array(w * h).fill(-10), gaps: number[] = []
   const slack = Math.max(SLACK / cell, 4)
-  for (const { a, b, d } of [...pairs.values()].sort((p, q) => p.d - q.d)) {
+  strips.forEach((strip, index) => {
+    const [a, b] = [strip.a, strip.b].map(([x, y]): Point => [(x + pad) / cell, h - (y + pad) / cell])
+    const half = strip.width / 2 / cell, ab = sub(b, a), length = Math.hypot(...ab) || 1
+    const inside: [number, number][] = [], touched = new Set<number>()
+    for (let y = Math.max(0, Math.floor(Math.min(a[1], b[1]) - half)); y <= Math.min(h - 1, Math.max(a[1], b[1]) + half); y++) {
+      for (let x = Math.max(0, Math.floor(Math.min(a[0], b[0]) - half)); x <= Math.min(w - 1, Math.max(a[0], b[0]) + half); x++) {
+        const q: Point = [x + 0.5 - a[0], y + 0.5 - a[1]]
+        const along = Math.min(1, Math.max(0, (q[0] * ab[0] + q[1] * ab[1]) / length ** 2))
+        const v = half - Math.hypot(q[0] - along * ab[0], q[1] - along * ab[1])
+        if (v <= 0) continue
+        inside.push([y * w + x, v])
+        if (own[y * w + x]) touched.add(own[y * w + x])
+      }
+    }
+    if (!touched.size) { idle.push(index); return }
+    for (const [p, v] of inside) field[p] = Math.max(field[p], v)
+    // Lo que ya une a mano no hace falta unirlo otra vez.
+    const [first, ...others] = touched
+    for (const id of others) group[root(id - 1)] = root(first - 1)
+    let run = 0, longest = 0
+    for (let k = 0; k <= length; k++) {
+      const x = Math.floor(a[0] + (ab[0] * k) / length), y = Math.floor(a[1] + (ab[1] * k) / length)
+      run = x < 0 || y < 0 || x >= w || y >= h || own[y * w + x] ? 0 : run + 1
+      longest = Math.max(longest, run)
+    }
+    spans.push(longest * cell)
+  })
+  for (const { a, b, d } of auto ? [...pairs.values()].sort((p, q) => p.d - q.d) : []) {
     if (root(a - 1) === root(b - 1)) continue
     group[root(a - 1)] = root(b - 1)
     // La unión son los puntos por los que se pasa de un trozo a otro sin apenas rodeo.
@@ -98,7 +136,7 @@ export function findJoints(plate: Plate): Joints {
     .filter((l) => { const area = signedArea(flatten(l, 0.05)); return area > 0 || area < -MIN_HOLE })
   const { width, height } = plate
   const loops = clipLoops(traced, { x: 0, y: 0, width, height }, { width: Infinity, height: Infinity }, INSET, true)
-  return { loops: loops.map((l) => polygon(flatten(l, COARSE))), gaps }
+  return { loops: loops.map((l) => polygon(flatten(l, COARSE))), gaps, spans, idle }
 }
 
 const polygon = (q: Point[]): Loop => q.map((a, i) => {

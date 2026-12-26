@@ -194,7 +194,7 @@ export function cutPieces(loops: Loop[], size: Size, s: Settings, base?: Loop[],
   const whole = buildPlate(loops, { ...size, ...height }, bare ? [] : s.baseStyle === 'outline' ? base : undefined)
   if (bare) {
     // Con las uniones, `base` son sus contornos; si no se pueden fundir, las líneas quedan como estaban.
-    const fused = s.joinLoose && base?.length ? fuse(whole, base, jointHeight(s)) : undefined
+    const fused = base?.length ? fuse(whole, base, jointHeight(s)) : undefined
     const plate = { ...whole, faceDown: s.faceDown, ...(fused && { fused, edges: base }) }
     return [{ layout: pieces[0], plate, unlabelled: false }]
   }

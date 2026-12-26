@@ -3,20 +3,20 @@ import { addCut, bedScale, divide, gridCuts, moveCut, pinHole, placeCut, pinLeng
 import { PRINTERS } from '../core/printers.ts'
 import { HEAVY_STEP, slug, FORMATS, type Format } from '../core/files.ts'
 import { packProject, PROJECT_EXTENSION, ProjectError, unpackProject } from '../core/project.ts'
-import { DEFAULTS, FULL, LIMITS, jointHeight, plateSize, thickness, type Settings } from '../core/settings.ts'
+import { DEFAULTS, FULL, LIMITS, jointHeight, placement, plateSize, thickness, type Settings } from '../core/settings.ts'
 import { Casilla, Deslizador, Grupo, Medida, SelectorIdioma, Titulo } from './controles.tsx'
 import { decode } from './decode.ts'
 import { cambiarIdioma, idiomaInicial, t, type Idioma } from './textos/index.ts'
 import type { Job } from '../worker.ts'
 import { useMatriz } from './useMatriz.ts'
-import { VistaDespiece, type Axis, type Tool } from './VistaDespiece.tsx'
+import { VistaDespiece, type Axis, type Bar, type Tool } from './VistaDespiece.tsx'
 import { VistaEstampa } from './VistaEstampa.tsx'
 import { VistaMatriz } from './VistaMatriz.tsx'
 import { VistaRecorte } from './VistaRecorte.tsx'
 
 type View = keyof typeof t.views
 const SECTIONS = ['notices', 'plate', 'division', 'image', 'frame', 'detail', 'download', 'project'] as const
-type Step = Pick<Settings, 'cutMode' | 'cutsX' | 'cutsY' | 'longSide'>
+type Step = Pick<Settings, 'cutMode' | 'cutsX' | 'cutsY' | 'longSide' | 'bars'>
 type Section = (typeof SECTIONS)[number]
 /** Por encima de este tamaño de píxel, la falta de resolución empieza a notarse en la estampa. */
 const COARSE_PIXEL = 0.25
@@ -43,6 +43,7 @@ export function App() {
   const [section, setSection] = useState<Section>('plate')
   const [tool, setTool] = useState<Tool>('size')
   /** Tamaños y cortes anteriores, para deshacer. */
+  const [picked, setPicked] = useState<number>()
   const [past, setPast] = useState<Step[]>([])
   const [view, setView] = useState<View>('pieces')
   const [marks, setMarks] = useState(true)
@@ -81,7 +82,7 @@ export function App() {
       setBitmap(next)
       setSource(file)
       // El recorte, el giro y los cortes son de la imagen anterior; las medidas y los ajustes se conservan.
-      set({ crop: FULL, rotation: 0, thicken: false, cutMode: 'grid', cutsX: [], cutsY: [] })
+      set({ crop: FULL, rotation: 0, thicken: false, cutMode: 'grid', cutsX: [], cutsY: [], bars: [] })
     } catch (e) {
       if (turn !== latest.current) return
       setError(e instanceof ProjectError ? (e.reason === 'newer' ? t.errors.newer : t.errors.project) : (e as Error).message)
@@ -186,13 +187,37 @@ export function App() {
   const side = { x: size.width, y: size.height }
   const setCuts = (axis: Axis, cuts: number[]) => set(axis === 'x' ? { cutsX: cuts } : { cutsY: cuts })
   const move = (axis: Axis, i: number, mm: number) => setCuts(axis, moveCut(axis === 'x' ? s.cutsX : s.cutsY, i, mm, side[axis]))
-  const remember = () => setPast((p) => [...p.slice(-49), { cutMode: s.cutMode, cutsX: s.cutsX, cutsY: s.cutsY, longSide: s.longSide }])
-  const same = (a: Step) => a.cutMode === s.cutMode && a.longSide === s.longSide && a.cutsX.join() === s.cutsX.join() && a.cutsY.join() === s.cutsY.join()
+  const remember = () => setPast((p) => [...p.slice(-49), { cutMode: s.cutMode, cutsX: s.cutsX, cutsY: s.cutsY, longSide: s.longSide, bars: s.bars }])
+  const same = (a: Step) => a.cutMode === s.cutMode && a.longSide === s.longSide && a.cutsX.join() === s.cutsX.join() && a.cutsY.join() === s.cutsY.join() && a.bars.join() === s.bars.join()
   const undoable = past.findLastIndex((p) => !same(p))
   const undo = () => {
     set(past[undoable])
-    if (past[undoable].cutMode === 'grid') setTool('size')
+    if (past[undoable].cutMode === 'grid' && tool !== 'join') setTool('size')
     setPast(past.slice(0, undoable))
+  }
+  const { toPlate, toImage } = placement(bitmap, s)
+  const bars = s.bars.map(([x1, y1, x2, y2]): Bar => ({ a: toPlate([x1, y1]), b: toPlate([x2, y2]) }))
+  const setBar = (index: number, bar?: Bar) => {
+    const next = [...s.bars]
+    if (bar) next[index] = [...toImage(bar.a), ...toImage(bar.b)]
+    else {
+      next.splice(index, 1)
+      setPicked(undefined)
+    }
+    set({ bars: next })
+  }
+  /** Solo hay uniones sin base; los cortes, al revés. */
+  const joining = tool === 'join' && bare
+  const activeTool = joining || (manual && !bare && tool !== 'join') ? tool : 'size'
+  /** Con el ratón se dibuja en la vista. Con el teclado aparece en el centro y se mueve con las flechas. */
+  const chooseJoin = (keyboard: boolean) => {
+    setTool('join')
+    setPicked(undefined)
+    setView('pieces')
+    if (!keyboard) return
+    remember()
+    const x = size.width / 2, y = size.height / 2, half = Math.min(10, size.width / 4)
+    setBar(s.bars.length, { a: [x - half, y], b: [x + half, y] })
   }
   const removeCut = (axis: Axis, i: number) => {
     remember()
@@ -256,8 +281,10 @@ export function App() {
           : { key: 'loose', text: t.looseLines(result.loose.length), action: [t.joinLoose, () => set({ joinLoose: true })] }
         : { key: 'loose', text: t.looseBase(result.loose.length), ...(wider > s.baseMargin && { action: [t.moreMargin(wider), () => set({ baseMargin: wider })] as [string, () => void] }) })
     }
-    if (fresh && bare && s.joinLoose) {
-      const long = result.joints.filter((mm) => mm > LONG_JOINT).length
+    if (fresh && bare) {
+      if (result.idle.length) notices.push({ key: 'idle', text: t.idleBars(result.idle.length) })
+      if (result.unfused && !(s.joinLoose && result.loose.length)) notices.push({ key: 'unfused', text: t.barsFailed })
+      const long = [...result.joints, ...result.spans].filter((mm) => mm > LONG_JOINT).length
       if (s.faceDown && long) notices.push({ key: 'air', text: t.longJoints(long, LONG_JOINT), action: [t.faceUp, () => set({ faceDown: false })] })
       if (result.joints.length > MANY_JOINTS) notices.push({ key: 'many', text: t.manyJoints(result.joints.length), action: [t.useOutline, () => set({ baseStyle: 'outline' })] })
     }
@@ -295,7 +322,7 @@ export function App() {
           {view === 'pieces' && result && (
             <VistaDespiece
               result={result} size={size} division={division} onMove={manual && !bare ? move : undefined}
-              onGrab={remember} onRemove={removeCut} tool={tool === 'size' || (manual && !bare) ? tool : undefined}
+              onGrab={remember} onRemove={removeCut} tool={activeTool} bars={bare ? bars : []} barWidth={s.barWidth} idle={fresh ? result.idle : []} onBar={setBar} picked={picked} onPick={setPicked}
               bed={{ width: s.bedWidth, height: s.bedDepth }} bedScale={bedScale(size, s)}
               onScale={(factor) => {
                 const long = s.longSide * factor
@@ -311,14 +338,18 @@ export function App() {
         </div>
         {view === 'pieces' && (
           <div className="camaras" role="group" aria-label={t.viewsTools}>
-            <button type="button" aria-pressed={tool === 'size'} onClick={() => setTool('size')}>{t.toolSize}</button>
+            <button type="button" aria-pressed={activeTool === 'size'} onClick={() => setTool('size')}>{t.toolSize}</button>
             {(['x', 'y'] as const).map((axis) => (
-              <button key={axis} type="button" disabled={bare} aria-pressed={!bare && manual && tool === axis} onClick={(e) => chooseTool(axis, !e.detail)}>
+              <button key={axis} type="button" disabled={bare} aria-pressed={activeTool === axis} onClick={(e) => chooseTool(axis, !e.detail)}>
                 {axis === 'x' ? t.addX : t.addY}
               </button>
             ))}
+            <button type="button" disabled={!bare} aria-pressed={joining} onClick={(e) => chooseJoin(!e.detail)}>{t.addJoin}</button>
+            {joining && picked !== undefined && picked < bars.length && (
+              <button type="button" onClick={() => { remember(); setBar(picked) }}>{t.removeBar}</button>
+            )}
             <button type="button" disabled={undoable < 0} onClick={undo}>{t.undo}</button>
-            {tool === 'size' ? <span className="ayuda">{t.sizeHint}</span> : manual && <span className="ayuda">{t.cutHint}</span>}
+            <span className="ayuda">{activeTool === 'size' ? t.sizeHint : joining ? t.barHint : t.cutHint}</span>
           </div>
         )}
         <div className="pie">
@@ -372,7 +403,14 @@ export function App() {
           {bare && <Medida label={t.lineHeight} value={s.lineHeight} {...LIMITS.lineHeight} step={0.1} unit="mm" onChange={(lineHeight) => set({ lineHeight })} />}
           {bare && <>
             <Casilla label={t.joinLoose} checked={s.joinLoose} onChange={(joinLoose) => set({ joinLoose })} hint={t.joinHint} />
-            {s.joinLoose && <Medida label={t.joinHeight} value={s.joinHeight} {...LIMITS.joinHeight} step={0.1} unit="mm" onChange={(joinHeight) => set({ joinHeight })} />}
+            {!joining && <button type="button" onClick={() => chooseJoin(false)}>{t.drawJoin}</button>}
+            {(joining || bars.length > 0) && <>
+              <p className="ayuda">{t.barsHint}</p>
+              <Medida label={t.barWidth} value={s.barWidth} {...LIMITS.barWidth} step={0.5} unit="mm" onChange={(barWidth) => set({ barWidth })} />
+              {bars.length > 0 && <p className="ayuda">{t.bars(bars.length)}</p>}
+              {bars.length > 0 && <button type="button" onClick={() => { remember(); set({ bars: [] }) }}>{t.removeBars}</button>}
+            </>}
+            {(s.joinLoose || bars.length > 0) && <Medida label={t.joinHeight} value={s.joinHeight} {...LIMITS.joinHeight} step={0.1} unit="mm" onChange={(joinHeight) => set({ joinHeight })} />}
             {s.joinLoose && fresh && <p className="ayuda">{t.joints(result.joints.length, jointHeight(s), s.lineHeight - jointHeight(s))}</p>}
             <Casilla label={t.faceDown} checked={s.faceDown} onChange={(faceDown) => set({ faceDown })} hint={t.faceDownHint} />
           </>}
@@ -491,7 +529,7 @@ export function App() {
         <Grupo id="project" active={section} title={t.project}>
           <p className="ayuda">{t.projectHint}</p>
           <button type="button" onClick={() => void saveProject()}>{t.save}</button>
-          <button type="button" onClick={() => set({ ...DEFAULTS, bedWidth: s.bedWidth, bedDepth: s.bedDepth, bedMargin: s.bedMargin })}>{t.reset}</button>
+          <button type="button" onClick={() => { remember(); set({ ...DEFAULTS, bedWidth: s.bedWidth, bedDepth: s.bedDepth, bedMargin: s.bedMargin }) }}>{t.reset}</button>
         </Grupo>
       </aside>
     </div>

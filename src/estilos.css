@@ -161,6 +161,15 @@ input[type='number'] { width: 80px; }
 .corte .agarre { stroke: transparent; stroke-width: 28; stroke-dasharray: none; }
 .corte.x[role] { cursor: ew-resize; touch-action: none; }
 .corte.y[role] { cursor: ns-resize; touch-action: none; }
+.refuerzo line { stroke: var(--foco); stroke-linecap: round; opacity: 0.45; cursor: move; touch-action: none; }
+.refuerzo.suelto line { stroke: var(--rojo); }
+.refuerzo circle { fill: #fff; stroke: var(--foco); stroke-width: 2; }
+.refuerzo .agarre { r: 14px; fill: transparent; stroke: none; }
+.extremo { cursor: grab; touch-action: none; }
+.refuerzo.elegido line { opacity: 0.8; }
+.refuerzo line:focus-visible { outline: none; opacity: 1; }
+.extremo:focus-visible { outline: none; }
+.extremo:focus-visible circle:last-child { fill: var(--foco); }
 .despiece.cortando { cursor: crosshair; touch-action: none; }
 .corte-nuevo { pointer-events: none; }
 .corte-nuevo line { stroke: var(--rojo); stroke-width: 3; opacity: 0.6; }
@@ -178,6 +187,7 @@ summary { cursor: pointer; padding: 8px 0; }
   button, select, input[type='number'], .casilla label, summary { min-height: 44px; }
   .esquina { width: 48px; height: 48px; margin: -24px; }
   .corte .agarre { stroke-width: 44; }
+  .refuerzo .agarre { r: 22px; }
   .deslizador input[type='range'] { height: 40px; }
   /* Con letra menor, Safari de iPhone amplía la página al tocar un campo. */
   select, input[type='number'] { font-size: 16px; }

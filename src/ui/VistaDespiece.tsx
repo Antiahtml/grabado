@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import type { Point } from '../core/geometry.ts'
 import { spotForCut, type Division } from '../core/division.ts'
 import type { Size } from '../core/settings.ts'
 import type { Result } from '../worker.ts'
@@ -6,7 +7,11 @@ import { t } from './textos/index.ts'
 import { fit, inkPath, useBox } from './useCanvas.ts'
 
 export type Axis = 'x' | 'y'
-export type Tool = Axis | 'size'
+export type Tool = Axis | 'size' | 'join'
+/** Unión hecha a mano, en milímetros desde abajo a la izquierda. */
+export interface Bar { a: Point; b: Point }
+/** Longitud mínima, en milímetros, para no crear uniones con un clic suelto. */
+const MIN_BAR = 2
 /** Esquinas: derecha e izquierda, abajo y arriba. */
 const CORNERS = [[0, 0], [1, 0], [0, 1], [1, 1]] as const
 /** Distancia, en píxeles, a la que el tamaño se ajusta solo a la cama. */
@@ -28,17 +33,29 @@ interface Props {
   /** Multiplica el tamaño actual, manteniendo la proporción. */
   onScale: (factor: number) => void
   onPlace: (axis: Axis, mm: number) => void
+  bars: Bar[]
+  barWidth: number
+  /** Uniones que no tocan ninguna línea. */
+  idle: number[]
+  /** Cambia la unión `index`; la añade si no existía y la quita sin `bar`. */
+  onBar: (index: number, bar?: Bar) => void
+  /** Unión elegida, para poder quitarla sin teclado. */
+  picked?: number
+  onPick: (index?: number) => void
 }
 
 /** Matriz vista por la cara que entinta, con los cortes, los códigos y los pasadores. */
-export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove, tool: chosen, bed, bedScale, onScale, onPlace }: Props) {
+export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove, tool: chosen, bed, bedScale, onScale, onPlace, bars, barWidth, idle, onBar, picked, onPick }: Props) {
   const [ref, box] = useBox<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const svg = useRef<SVGSVGElement>(null)
   const grip = useRef(0)
   const pressed = useRef(false)
   const [ghost, setGhost] = useState<number>()
-  const tool = chosen === 'size' ? undefined : chosen
+  const tool = chosen === 'size' || chosen === 'join' ? undefined : chosen
+  const joining = chosen === 'join'
+  const [draft, setDraft] = useState<Bar>()
+  const held = useRef<{ from: Point; bar: Bar }>(undefined)
   const resizing = chosen === 'size'
   /** Al arrastrar una esquina: escala de la vista, y medida y distancia al centro iniciales. */
   const [drag, setDrag] = useState<{ k: number; width: number; reach: number; cx: number; cy: number; ux: number; uy: number }>()
@@ -77,6 +94,73 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
     ...division.cutsX.map((at, index) => ({ axis: 'x' as const, index, at, px: at * k, from: at, max: size.width })),
     ...division.cutsY.map((at, index) => ({ axis: 'y' as const, index, at, px: h - at * k, from: size.height - at, max: size.height })),
   ]
+  const clamp = ([x, y]: Point): Point => [Math.min(size.width, Math.max(0, x)), Math.min(size.height, Math.max(0, y))]
+  const place = (e: PointerEvent): Point => {
+    const r = svg.current!.getBoundingClientRect()
+    return [(e.clientX - r.left) / k, (r.bottom - e.clientY) / k]
+  }
+  const tooShort = ({ a, b }: Bar) => Math.hypot(a[0] - b[0], a[1] - b[1]) < MIN_BAR
+  const joiningHandlers = joining && {
+    onPointerDown: (e: PointerEvent) => {
+      if (e.button || (e.target as Element).closest('.refuerzo')) return
+      e.currentTarget.setPointerCapture(e.pointerId)
+      const at = clamp(place(e))
+      setDraft({ a: at, b: at })
+    },
+    onPointerMove: (e: PointerEvent) => { if (draft) setDraft({ ...draft, b: clamp(place(e)) }) },
+    onPointerUp: (e: PointerEvent) => {
+      if (!draft) return
+      const bar = { ...draft, b: clamp(place(e)) }
+      setDraft(undefined)
+      if (tooShort(bar)) return
+      onGrab()
+      onBar(bars.length, bar)
+      onPick(bars.length)
+    },
+    onPointerCancel: () => setDraft(undefined),
+  }
+  /** Mueve una unión entera o solo un extremo, sin salirse de la matriz. */
+  const shifted = ({ a, b }: Bar, part: 'a' | 'b' | 'all', dx: number, dy: number): Bar => {
+    if (part !== 'all') {
+      const next = part === 'a' ? { a: clamp([a[0] + dx, a[1] + dy]), b } : { a, b: clamp([b[0] + dx, b[1] + dy]) }
+      return tooShort(next) ? { a, b } : next
+    }
+    const x = Math.min(size.width - Math.max(a[0], b[0]), Math.max(-Math.min(a[0], b[0]), dx))
+    const y = Math.min(size.height - Math.max(a[1], b[1]), Math.max(-Math.min(a[1], b[1]), dy))
+    return { a: [a[0] + x, a[1] + y], b: [b[0] + x, b[1] + y] }
+  }
+  const barHandlers = (index: number, bar: Bar, part: 'a' | 'b' | 'all') => ({
+    onFocus: () => onPick(index),
+    onPointerDown: (e: PointerEvent) => {
+      if (e.button) return
+      e.stopPropagation()
+      e.currentTarget.setPointerCapture(e.pointerId)
+      onGrab()
+      onPick(index)
+      held.current = { from: place(e), bar }
+    },
+    onPointerMove: (e: PointerEvent) => {
+      if (!held.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+      const [x, y] = place(e), { from, bar: start } = held.current
+      onBar(index, shifted(start, part, x - from[0], y - from[1]))
+    },
+    onPointerUp: () => { held.current = undefined },
+    onPointerCancel: () => { held.current = undefined },
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        onGrab()
+        return onBar(index)
+      }
+      const d = { ArrowLeft: [-1, 0], ArrowDown: [0, -1], ArrowRight: [1, 0], ArrowUp: [0, 1] }[e.key]
+      if (!d) return
+      e.preventDefault()
+      onGrab()
+      const far = e.shiftKey ? 10 : 1
+      onBar(index, shifted(bar, part, d[0] * far, d[1] * far))
+    },
+  })
+  const screen = ({ a, b }: Bar) => ({ x1: a[0] * k, y1: h - a[1] * k, x2: b[0] * k, y2: h - b[1] * k })
   const pointer = (axis: Axis, e: PointerEvent) => {
     const r = svg.current!.getBoundingClientRect()
     return axis === 'x' ? (e.clientX - r.left) / k : (r.bottom - e.clientY) / k
@@ -147,7 +231,7 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
       <div className="cama" style={{ width: bw * k, height: bh * k }} />
       <div className={`hoja ${resizing ? 'ajustando' : ''} ${result.baseStyle === 'full' ? '' : 'calada'}`} style={{ width: w, height: h }}>
         <canvas ref={canvas} aria-hidden="true" />
-        <svg ref={svg} className={tool ? 'despiece cortando' : 'despiece'} {...placing} width={w} height={h} role="group" aria-label={t.piecesAlt(division.pieces.length)}>
+        <svg ref={svg} className={tool || joining ? 'despiece cortando' : 'despiece'} {...placing} {...joiningHandlers} width={w} height={h} role="group" aria-label={t.piecesAlt(division.pieces.length)}>
           {division.pieces.map((p) => {
             const pw = p.width * k, ph = p.height * k, x = p.x * k, y = h - (p.y + p.height) * k
             const font = Math.min(22, pw / 3, ph / 2)
@@ -203,6 +287,18 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
               </g>
             )
           })}
+          {joining && bars.map((bar, i) => (
+            <g key={i} className={`refuerzo ${idle.includes(i) ? 'suelto' : ''} ${picked === i ? 'elegido' : ''}`}>
+              <line {...screen(bar)} strokeWidth={Math.max(barWidth * k, 12)} tabIndex={0} role="button" aria-label={t.barName(i + 1)} {...barHandlers(i, bar, 'all')} />
+              {(['a', 'b'] as const).map((end, n) => (
+                <g key={end} className="extremo" tabIndex={0} role="button" aria-label={t.barEnd(i + 1, n + 1)} {...barHandlers(i, bar, end)}>
+                  <circle className="agarre" cx={bar[end][0] * k} cy={h - bar[end][1] * k} />
+                  <circle cx={bar[end][0] * k} cy={h - bar[end][1] * k} r="6" />
+                </g>
+              ))}
+            </g>
+          ))}
+          {draft && <g className="refuerzo" aria-hidden="true"><line {...screen(draft)} strokeWidth={Math.max(barWidth * k, 12)} /></g>}
           {guide && (
             <g className="corte-nuevo" aria-hidden="true">
               <line {...guide.line} />

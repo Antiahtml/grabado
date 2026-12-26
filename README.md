@@ -11,7 +11,7 @@ Aplicación web que convierte un dibujo en una matriz de estampación en relieve
 - Abre JPG, PNG, SVG, PSD y AI. La imagen se procesa en el navegador y no sale del dispositivo.
 - Permite girar, recortar y ajustar el umbral, el contraste y el contorno.
 - Avisa de los trazos y blancos demasiado finos para imprimirse.
-- Permite elegir la base: completa, recortada alrededor del dibujo o sin base, solo con las líneas. Sin base, puede unir los trozos sueltos por detrás y preparar la impresión boca abajo.
+- Permite elegir la base: completa, recortada alrededor del dibujo o sin base, solo con las líneas. Sin base, puede unir los trozos sueltos por detrás, reforzar zonas con uniones dibujadas a mano y preparar la impresión boca abajo.
 - Divide las matrices grandes en piezas que caben en la impresora, con pasadores de filamento de 1,75 mm y un código en el reverso.
 - Descarga STEP, STL y DXF, y un plano de montaje en PDF.
 - Guarda el proyecto en un archivo para continuar otro día.

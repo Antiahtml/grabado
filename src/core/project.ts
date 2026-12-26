@@ -54,6 +54,9 @@ export function readSettings(raw: unknown): Settings {
     }
   }
   if (from.baseStyle === 'outline' || from.baseStyle === 'none') out.baseStyle = from.baseStyle
+  if (Array.isArray(from.bars)) {
+    out.bars = from.bars.filter((b) => Array.isArray(b) && b.length === 4 && b.every((v) => isNumber(v) && Math.abs(v) <= 1)).slice(0, 500)
+  }
   if (from.cutMode === 'manual') out.cutMode = 'manual'
   for (const key of ['cutsX', 'cutsY']) {
     const cuts = from[key]

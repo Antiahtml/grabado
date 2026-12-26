@@ -1,7 +1,10 @@
+import type { Point } from './geometry.ts'
 import { DEFAULT_FIT } from './trace.ts'
 
 /** Recorte en fracciones (0 a 1) de la imagen ya girada. */
 export interface Crop { x: number; y: number; w: number; h: number }
+
+export type Bar = [x1: number, y1: number, x2: number, y2: number]
 
 export interface Settings {
   threshold: number
@@ -28,7 +31,14 @@ export interface Settings {
   lineHeight: number
   /** Sin base: une los trozos sueltos por debajo de las líneas. */
   joinLoose: boolean
-  /** Grosor de esas uniones. */
+  /**
+   * Uniones dibujadas a mano: los dos extremos, contados desde el centro de la imagen original y
+   * divididos entre su lado mayor. Así siguen en su sitio al girar, recortar, reflejar o ampliar.
+   */
+  bars: Bar[]
+  /** Ancho de las uniones dibujadas a mano, en milímetros. */
+  barWidth: number
+  /** Grosor de las uniones, automáticas o a mano. */
   joinHeight: number
   /** Sin base: los archivos salen con la cara que entinta contra la cama. */
   faceDown: boolean
@@ -57,7 +67,7 @@ export const FULL: Crop = { x: 0, y: 0, w: 1, h: 1 }
 export const DEFAULTS: Settings = {
   threshold: 128, brightness: 0, contrast: 0, ...DEFAULT_FIT, minArea: 0.1,
   invert: false, mirror: true, rotation: 0, crop: FULL,
-  longSide: 150, baseStyle: 'full', baseMargin: 3, lineHeight: 5, joinLoose: false, joinHeight: 2, faceDown: false, base: 3, relief: 2, minWidth: 0.5, thicken: false,
+  longSide: 150, baseStyle: 'full', baseMargin: 3, lineHeight: 5, joinLoose: false, bars: [], barWidth: 6, joinHeight: 2, faceDown: false, base: 3, relief: 2, minWidth: 0.5, thicken: false,
   bedWidth: 256, bedDepth: 256, bedMargin: 5, allowTurn: true,
   cutMode: 'grid', cutsX: [], cutsY: [], pins: true, pinClearance: 0.2, labels: true,
 }
@@ -66,7 +76,7 @@ export const DEFAULTS: Settings = {
 export const LIMITS = {
   threshold: { min: 1, max: 254 }, brightness: { min: -100, max: 100 }, contrast: { min: -100, max: 100 },
   blur: { min: 0, max: 6 }, tolerance: { min: 0.1, max: 2 }, minArea: { min: 0, max: 10 }, rotation: { min: 0, max: 360 },
-  longSide: { min: 20, max: 2000 }, baseMargin: { min: 1, max: 20 }, lineHeight: { min: 1, max: 45 }, joinHeight: { min: 0.6, max: 20 }, base: { min: 0.6, max: 30 }, relief: { min: 0.4, max: 15 }, minWidth: { min: 0.1, max: 3 },
+  longSide: { min: 20, max: 2000 }, baseMargin: { min: 1, max: 20 }, lineHeight: { min: 1, max: 45 }, joinHeight: { min: 0.6, max: 20 }, barWidth: { min: 2, max: 40 }, base: { min: 0.6, max: 30 }, relief: { min: 0.4, max: 15 }, minWidth: { min: 0.1, max: 3 },
   bedWidth: { min: 80, max: 1000 }, bedDepth: { min: 80, max: 1000 }, bedMargin: { min: 0, max: 25 }, pinClearance: { min: 0, max: 1 },
 } as const
 
@@ -98,6 +108,23 @@ export function plateSize(source: Size, s: Settings): Size {
   const { width, height } = cropPixels(rotatedSize(source, s.rotation), s.crop)
   const k = s.longSide / Math.max(width, height)
   return { width: width * k, height: height * k }
+}
+
+/** Paso entre un punto de la imagen original (como en `bars`) y uno de la matriz, en milímetros desde abajo a la izquierda. */
+export function placement(source: Size, s: Settings) {
+  const rotated = rotatedSize(source, s.rotation), area = cropPixels(rotated, s.crop), size = plateSize(source, s)
+  const k = size.width / area.width, unit = Math.max(source.width, source.height), a = (s.rotation * Math.PI) / 180
+  const cos = Math.cos(a), sin = Math.sin(a), cx = rotated.width / 2 - area.x, cy = rotated.height / 2 - area.y
+  return {
+    toPlate: ([u, v]: Point): Point => {
+      const x = (cx + (u * cos - v * sin) * unit) * k, y = (cy + (u * sin + v * cos) * unit) * k
+      return [s.mirror ? size.width - x : x, size.height - y]
+    },
+    toImage: ([x, y]: Point): Point => {
+      const p = ((s.mirror ? size.width - x : x) / k - cx) / unit, q = ((size.height - y) / k - cy) / unit
+      return [p * cos + q * sin, q * cos - p * sin]
+    },
+  }
 }
 
 /** Dibuja la imagen girada sobre blanco, desplazada para mostrar solo el recorte. */

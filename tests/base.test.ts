@@ -8,7 +8,7 @@ import { contains, flatten, signedArea, type Loop } from '../src/core/geometry.t
 import { findJoints } from '../src/core/joints.ts'
 import { buildPlate } from '../src/core/plate.ts'
 import { readSettings } from '../src/core/project.ts'
-import { DEFAULTS, thickness, type Settings } from '../src/core/settings.ts'
+import { DEFAULTS, placement, thickness, type Settings } from '../src/core/settings.ts'
 import { silhouette } from '../src/core/silhouette.ts'
 import { DEFAULT_FIT, trace } from '../src/core/trace.ts'
 
@@ -154,6 +154,38 @@ describe('uniones entre trozos sueltos', () => {
     expect(top / area(ink)).toBeCloseTo(1, 4)
   })
 
+  it('las uniones a mano refuerzan, sustituyen a las automáticas y se descartan si no tocan nada', () => {
+    const plate = buildPlate(rings, { ...size, base: 0, relief: 5 }, [])
+    // De lado a lado por el centro: une los cuatro anillos ella sola.
+    const across = { a: [30, 150] as [number, number], b: [270, 150] as [number, number], width: 8 }
+    const far = { a: [5, 5] as [number, number], b: [20, 5] as [number, number], width: 6 }
+    const j = findJoints(plate, [across, far], true)
+    expect([j.gaps.length, j.spans.length, j.idle]).toEqual([0, 1, [1]])
+    expect(j.spans[0]).toBeGreaterThan(30)
+    const [piece] = cutPieces(rings, size, { ...s, joinLoose: false }, j.loops)
+    expect(piece.plate.fused?.bodies).toHaveLength(1)
+    sound([piece])
+    // Sobre un dibujo ya unido añade material, sin tocar la cara que entinta.
+    const extra = findJoints(buildPlate(flower, { ...size, base: 0, relief: 5 }, []), [{ a: [90, 60], b: [210, 240], width: 10 }], false)
+    const [strong] = cutPieces(flower, size, { ...s, joinLoose: false }, extra.loops)
+    sound([strong])
+    expect(strong.plate.fused!.area).toBeGreaterThan(300)
+    expect(volume(toTriangles(strong.plate, 0.005)) / (area(flower) * 5 + strong.plate.fused!.area * 2)).toBeCloseTo(1, 3)
+  })
+
+  it('los puntos de las uniones a mano siguen a la imagen', () => {
+    const source = { width: 800, height: 600 }
+    const settings = { ...DEFAULTS, rotation: 30, mirror: true, crop: { x: 0.1, y: 0.2, w: 0.7, h: 0.6 } }
+    const { toPlate, toImage } = placement(source, settings)
+    const [u, v] = toImage(toPlate([0.2, -0.1]))
+    expect(u).toBeCloseTo(0.2, 9)
+    expect(v).toBeCloseTo(-0.1, 9)
+    // Sin giro ni recorte, el centro de la imagen es el de la matriz, y arriba a la izquierda pasa a la derecha.
+    const plain = placement(source, { ...DEFAULTS, longSide: 160 })
+    expect(plain.toPlate([0, 0])).toEqual([80, 60])
+    expect(plain.toPlate([-0.5, -0.375])).toEqual([160, 120])
+  })
+
   it('no añade nada si todo está unido', () => {
     const { loops } = joints(flower)
     expect(loops).toEqual([])
@@ -162,7 +194,7 @@ describe('uniones entre trozos sueltos', () => {
 
   it('boca abajo gira la pieza sin reflejarla', () => {
     for (const joinLoose of [true, false]) {
-      const [piece] = cutPieces(loose, size, { ...s, joinLoose, faceDown: true }, joints(loose).loops)
+      const [piece] = cutPieces(loose, size, { ...s, joinLoose, faceDown: true }, joinLoose ? joints(loose).loops : undefined)
       sound([piece])
       const up = toTriangles(piece.plate), down = turnOver(up, piece.plate)
       expect(volume(down)).toBeCloseTo(volume(up), 3)
@@ -178,5 +210,6 @@ describe('uniones entre trozos sueltos', () => {
 it('el tipo de base se guarda y se lee con el proyecto', () => {
   expect(readSettings({ baseStyle: 'none', lineHeight: 6 })).toMatchObject({ baseStyle: 'none', lineHeight: 6 })
   expect(readSettings({ joinLoose: true, joinHeight: 3, faceDown: true })).toMatchObject({ joinLoose: true, joinHeight: 3, faceDown: true })
+  expect(readSettings({ bars: [[0, 0, 0.1, 0.2], [1, 2], [0, 0, 9, 0], 'x'], barWidth: 8 })).toMatchObject({ bars: [[0, 0, 0.1, 0.2]], barWidth: 8 })
   expect(readSettings({ baseStyle: 'raro', baseMargin: 99 })).toMatchObject({ baseStyle: 'full', baseMargin: 20 })
 })

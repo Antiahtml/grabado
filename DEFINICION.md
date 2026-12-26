@@ -185,3 +185,12 @@ Dos casillas independientes, solo para «Sin base». Vienen desactivadas.
 - **Imprimir boca abajo:** los archivos STEP y STL salen girados, no reflejados. El DXF y las vistas no cambian. Avisa de las uniones de más de 10 mm, que se imprimen en el aire. Ese valor es una estimación.
 - **Comprobado:** sólidos únicos y válidos en FreeCAD con 9, 26 y 53 uniones; en Bambu Studio, también con 334 y 1035.
 - **Pendiente de probar:** la resistencia de las uniones, el voladizo boca abajo y si la primera capa ensancha las líneas.
+
+## 18. Uniones a mano (26 de diciembre de 2026)
+
+- **Dibujar:** con «Sin base», la herramienta «Unión a mano» del despiece añade refuerzos arrastrando de un punto a otro. Van por detrás, como las uniones automáticas y con su mismo grosor. El ancho, de 6 mm por defecto, es común a todas.
+- **Corregir:** cada unión se mueve entera o por un extremo, con el ratón, el dedo o las flechas del teclado. Se quita con el botón o con Supr. «Deshacer» también las recupera.
+- **Siguen al dibujo** al cambiar el tamaño, el giro, el recorte o el espejo, y se guardan en el proyecto. Al abrir otra imagen se borran.
+- **Con las automáticas:** si una unión a mano ya une dos trozos, la aplicación no añade otra entre ellos.
+- **Avisos:** marca en rojo las que no tocan ninguna línea, que no se imprimen.
+- **Pendiente de probar:** cuánto refuerzan de verdad, imprimiendo.
