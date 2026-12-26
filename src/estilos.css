@@ -147,6 +147,11 @@ input[type='number'] { width: 80px; }
 .corte .agarre { stroke: transparent; stroke-width: 28; stroke-dasharray: none; }
 .corte.x[role] { cursor: ew-resize; touch-action: none; }
 .corte.y[role] { cursor: ns-resize; touch-action: none; }
+.despiece.cortando { cursor: crosshair; touch-action: none; }
+.corte-nuevo { pointer-events: none; }
+.corte-nuevo line { stroke: var(--rojo); stroke-width: 3; opacity: 0.6; }
+.despiece .corte-nuevo text { text-anchor: start; font-weight: 700; fill: var(--rojo); }
+.despiece .corte-nuevo .fin { text-anchor: end; }
 .corte:focus-visible { outline: none; }
 .corte:focus-visible line:first-child { stroke: var(--foco); stroke-width: 5; stroke-dasharray: none; }
 summary { cursor: pointer; padding: 8px 0; }

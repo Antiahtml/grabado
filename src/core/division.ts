@@ -150,6 +150,21 @@ export function moveCut(cuts: number[], index: number, mm: number, total: number
   return cuts.map((c, i) => (i === index ? next / total : c))
 }
 
+/** Posición permitida más cercana para un corte nuevo; `undefined` si en esa franja no cabe otro. */
+export function spotForCut(cuts: number[], mm: number, total: number): number | undefined {
+  const edges = [0, ...cuts, 1].map((c) => c * total)
+  const next = edges.findIndex((e, j) => j > 0 && e > mm)
+  const i = next < 0 ? edges.length - 1 : next
+  const low = edges[i - 1] + MIN_PIECE, high = edges[i] - MIN_PIECE
+  return low > high ? undefined : Math.min(high, Math.max(low, mm))
+}
+
+/** Añade un corte donde se indica, en milímetros. */
+export function placeCut(cuts: number[], mm: number, total: number): number[] {
+  const spot = spotForCut(cuts, mm, total)
+  return spot === undefined ? cuts : [...cuts, spot / total].sort((a, b) => a - b)
+}
+
 /** Añade un corte en mitad de la franja más ancha; `undefined` si quedarían piezas demasiado pequeñas. */
 export function addCut(cuts: number[], total: number): number[] | undefined {
   const edges = [0, ...cuts, 1]

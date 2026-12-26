@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent } from 'react'
-import type { Division } from '../core/division.ts'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { spotForCut, type Division } from '../core/division.ts'
 import type { Size } from '../core/settings.ts'
 import type { Result } from '../worker.ts'
 import { t } from './textos/index.ts'
@@ -12,14 +12,22 @@ interface Props {
   division: Division
   /** Solo se pueden mover los cortes manuales. `mm` se mide desde la izquierda o desde abajo. */
   onMove?: (axis: Axis, index: number, mm: number) => void
+  /** Antes de mover un corte, para poder deshacerlo. */
+  onGrab: () => void
+  onRemove: (axis: Axis, index: number) => void
+  /** Sentido del corte nuevo que sigue al puntero; sin él no se pueden añadir. */
+  tool?: Axis
+  onPlace: (axis: Axis, mm: number) => void
 }
 
 /** Matriz vista por la cara que entinta, con los cortes, los códigos y los pasadores. */
-export function VistaDespiece({ result, size, division, onMove }: Props) {
+export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove, tool, onPlace }: Props) {
   const [ref, box] = useBox<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const svg = useRef<SVGSVGElement>(null)
   const grip = useRef(0)
+  const pressed = useRef(false)
+  const [ghost, setGhost] = useState<number>()
   const k = fit(size.width, size.height, box)
   const w = size.width * k, h = size.height * k
   const ink = useMemo(() => inkPath(result.loops), [result.loops])
@@ -45,11 +53,47 @@ export function VistaDespiece({ result, size, division, onMove }: Props) {
     return axis === 'x' ? (e.clientX - r.left) / k : (r.bottom - e.clientY) / k
   }
 
+  /** Milímetros enteros, contados desde la izquierda o desde arriba. */
+  const whole = (axis: Axis, mm: number) => (axis === 'x' ? Math.round(mm) : size.height - Math.round(size.height - mm))
+  /** Sitio para el corte nuevo bajo el puntero. */
+  const spot = (e: PointerEvent) => {
+    const r = svg.current!.getBoundingClientRect()
+    if (!tool || e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return undefined
+    const mm = pointer(tool, e)
+    return tool === 'x'
+      ? spotForCut(division.cutsX.map((c) => c / size.width), whole(tool, mm), size.width)
+      : spotForCut(division.cutsY.map((c) => c / size.height), whole(tool, mm), size.height)
+  }
+  const onCut = (e: PointerEvent) => Boolean((e.target as Element).closest('.corte'))
+  const placing = tool && {
+    onPointerDown: (e: PointerEvent) => {
+      if (onCut(e) || e.button) return
+      pressed.current = true
+      e.currentTarget.setPointerCapture(e.pointerId)
+      setGhost(spot(e))
+    },
+    onPointerMove: (e: PointerEvent) => setGhost(!pressed.current && (onCut(e) || e.buttons) ? undefined : spot(e)),
+    onPointerUp: (e: PointerEvent) => {
+      const at = pressed.current ? spot(e) : undefined
+      pressed.current = false
+      setGhost(undefined)
+      if (at !== undefined) onPlace(tool, at)
+    },
+    onPointerCancel: () => {
+      pressed.current = false
+      setGhost(undefined)
+    },
+    onPointerLeave: () => { if (!pressed.current) setGhost(undefined) },
+  }
+  const guide = tool && ghost !== undefined && (tool === 'x'
+    ? { line: { x1: ghost * k, x2: ghost * k, y1: 0, y2: h }, x: ghost * k + (ghost * k > w / 2 ? -8 : 8), y: h - 12, end: ghost * k > w / 2, from: ghost }
+    : { line: { x1: 0, x2: w, y1: h - ghost * k, y2: h - ghost * k }, x: w - 8, y: h - ghost * k + (h - ghost * k < 30 ? 20 : -8), end: true, from: size.height - ghost })
+
   return (
     <div className="lienzo" ref={ref}>
       <div className="hoja" style={{ width: w, height: h }}>
         <canvas ref={canvas} aria-hidden="true" />
-        <svg ref={svg} className="despiece" width={w} height={h} role="group" aria-label={t.piecesAlt(division.pieces.length)}>
+        <svg ref={svg} className={tool ? 'despiece cortando' : 'despiece'} {...placing} width={w} height={h} role="group" aria-label={t.piecesAlt(division.pieces.length)}>
           {division.pieces.map((p) => {
             const pw = p.width * k, ph = p.height * k, x = p.x * k, y = h - (p.y + p.height) * k
             const font = Math.min(22, pw / 3, ph / 2)
@@ -74,9 +118,14 @@ export function VistaDespiece({ result, size, division, onMove }: Props) {
             const line = axis === 'x' ? { x1: px, x2: px, y1: 0, y2: h } : { x1: 0, x2: w, y1: px, y2: px }
             const number = axis === 'x' ? index + 1 : division.cutsY.length - index
             const step = (e: KeyboardEvent) => {
+              if (e.key === 'Delete' || e.key === 'Backspace') {
+                e.preventDefault()
+                return onRemove(axis, index)
+              }
               const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]
               if (!d) return
               e.preventDefault()
+              onGrab()
               onMove!(axis, index, at + d * (e.shiftKey ? 10 : 1))
             }
             return (
@@ -87,10 +136,11 @@ export function VistaDespiece({ result, size, division, onMove }: Props) {
                 'aria-valuetext': t.cutAt(axis, from), onKeyDown: step,
                 onPointerDown: (e: PointerEvent) => {
                   e.currentTarget.setPointerCapture(e.pointerId)
+                  onGrab()
                   grip.current = at - pointer(axis, e)
                 },
                 onPointerMove: (e: PointerEvent) => {
-                  if (e.currentTarget.hasPointerCapture(e.pointerId)) onMove(axis, index, pointer(axis, e) + grip.current)
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) onMove(axis, index, whole(axis, pointer(axis, e) + grip.current))
                 },
               })}>
                 <line {...line} />
@@ -99,6 +149,12 @@ export function VistaDespiece({ result, size, division, onMove }: Props) {
               </g>
             )
           })}
+          {guide && (
+            <g className="corte-nuevo" aria-hidden="true">
+              <line {...guide.line} />
+              <text x={guide.x} y={guide.y} fontSize="14" className={guide.end ? 'fin' : ''}>{t.cutAt(tool!, guide.from)}</text>
+            </g>
+          )}
         </svg>
       </div>
     </div>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { findCrossings } from '../src/core/check.ts'
 import { clipLoops } from '../src/core/clip.ts'
-import { addCut, cutPieces, divide, gridCount, moveCut, rowName, type Piece } from '../src/core/division.ts'
+import { addCut, cutPieces, divide, gridCount, moveCut, placeCut, rowName, spotForCut, type Piece } from '../src/core/division.ts'
 import { toStep } from '../src/core/export-step.ts'
 import { toTriangles } from '../src/core/export-stl.ts'
 import { flatten, signedArea, type Loop } from '../src/core/geometry.ts'
@@ -90,6 +90,16 @@ describe('reparto', () => {
     expect(moveCut([0.3, 0.6], 1, 0, 100)).toEqual([0.3, 0.5])
     expect(addCut([0.5, 0.75], 300)).toEqual([0.25, 0.5, 0.75])
     expect(addCut([0.5], 60)).toBeUndefined()
+  })
+
+  it('coloca un corte donde se indica, sin pegarlo a otro ni al borde', () => {
+    expect(placeCut([], 120, 300)).toEqual([0.4])
+    expect(placeCut([0.4], 60, 300)).toEqual([0.2, 0.4])
+    expect(spotForCut([0.4], 125, 300)).toBe(140)
+    expect(spotForCut([], 0, 300)).toBe(20)
+    expect(spotForCut([], 300, 300)).toBe(280)
+    expect(spotForCut([0.1], 10, 300)).toBeUndefined()
+    expect(placeCut([0.1], 10, 300)).toEqual([0.1])
   })
 
   it('no pone pasadores si la base no da para ellos', () => {
