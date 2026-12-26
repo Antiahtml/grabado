@@ -1,27 +1,26 @@
-import { useEffect, useRef, type PointerEvent } from 'react'
+import { useRef, type PointerEvent } from 'react'
 import { drawRotated, rotatedSize, type Crop, type Settings } from '../core/settings.ts'
+import { visible } from './camara.ts'
+import { Lienzo, type Encuadre } from './Lienzo.tsx'
 import { t } from './textos/index.ts'
-import { fit, useBox } from './useCanvas.ts'
+import { fit, useBox, usePintura } from './useCanvas.ts'
 
 const MIN = 0.05
 const CORNERS = [[0, 0], [1, 0], [0, 1], [1, 1]] as const
 
-export function VistaRecorte({ bitmap, settings, onCrop }: { bitmap: ImageBitmap; settings: Settings; onCrop: (c: Crop) => void }) {
+export function VistaRecorte({ bitmap, settings, onCrop, encuadre }: { bitmap: ImageBitmap; settings: Settings; onCrop: (c: Crop) => void; encuadre: Encuadre }) {
   const [ref, box] = useBox<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const drag = useRef<{ x: number; y: number; crop: Crop; corner: number }>(undefined)
   const size = rotatedSize(bitmap, settings.rotation)
-  const k = fit(size.width, size.height, box)
+  const k = fit(size.width, size.height, box) * encuadre.camara.zoom
   const w = size.width * k, h = size.height * k
+  const part = visible(w, h, box, encuadre.camara)
   const { crop } = settings
 
-  useEffect(() => {
-    if (!w || !h) return
-    const dpr = Math.min(2, devicePixelRatio), c = canvas.current!
-    c.width = Math.round(w * dpr)
-    c.height = Math.round(h * dpr)
-    drawRotated(c.getContext('2d')!, bitmap, settings.rotation, 0, 0, k * dpr)
-  }, [bitmap, settings.rotation, w, h, k])
+  usePintura(canvas, w, part, false, (ctx, dpr) => {
+    drawRotated(ctx, bitmap, settings.rotation, part.left / k, part.top / k, k * dpr)
+  }, [bitmap, settings.rotation])
 
   const start = (corner: number) => (e: PointerEvent) => {
     e.stopPropagation()
@@ -46,7 +45,7 @@ export function VistaRecorte({ bitmap, settings, onCrop }: { bitmap: ImageBitmap
   const handlers = { onPointerMove: move, onPointerUp: end, onPointerCancel: end }
 
   return (
-    <div className="lienzo" ref={ref}>
+    <Lienzo encuadre={encuadre} fitRef={ref}>
       <div className="hoja" style={{ width: w, height: h }}>
         <canvas ref={canvas} role="img" aria-label={t.originalAlt} />
         <div
@@ -63,6 +62,6 @@ export function VistaRecorte({ bitmap, settings, onCrop }: { bitmap: ImageBitmap
           ))}
         </div>
       </div>
-    </div>
+    </Lienzo>
   )
 }

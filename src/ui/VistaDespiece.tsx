@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import type { Point } from '../core/geometry.ts'
 import { spotForCut, type Division } from '../core/division.ts'
-import type { Size } from '../core/settings.ts'
+import type { Settings, Size } from '../core/settings.ts'
 import type { Result } from '../worker.ts'
+import { visible } from './camara.ts'
+import type { Capas } from './capas.tsx'
+import { Lienzo, type Encuadre } from './Lienzo.tsx'
 import { t } from './textos/index.ts'
-import { fit, inkPath, useBox } from './useCanvas.ts'
+import { fit, inkPath, pesado, pintarOriginal, pintarSenales, useBox, useOriginal, usePintura, useSenales } from './useCanvas.ts'
 
 export type Axis = 'x' | 'y'
 export type Tool = Axis | 'size' | 'join'
@@ -18,12 +21,13 @@ const CORNERS = [[0, 0], [1, 0], [0, 1], [1, 1]] as const
 const SNAP = 8
 interface Props {
   result: Result
+  bitmap: ImageBitmap
+  settings: Settings
+  layers: Capas
   size: Size
   division: Division
   /** Solo se pueden mover los cortes manuales. `mm` se mide desde la izquierda o desde abajo. */
   onMove?: (axis: Axis, index: number, mm: number) => void
-  /** Antes de mover un corte, para poder deshacerlo. */
-  onGrab: () => void
   onRemove: (axis: Axis, index: number) => void
   /** Sentido del corte nuevo que sigue al puntero, o tiradores para cambiar el tamaño. */
   tool?: Tool
@@ -42,10 +46,11 @@ interface Props {
   /** Unión elegida, para poder quitarla sin teclado. */
   picked?: number
   onPick: (index?: number) => void
+  encuadre: Encuadre
 }
 
 /** Matriz vista por la cara que entinta, con los cortes, los códigos y los pasadores. */
-export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove, tool: chosen, bed, bedScale, onScale, onPlace, bars, barWidth, idle, onBar, picked, onPick }: Props) {
+export function VistaDespiece({ result, bitmap, settings, layers, size, division, onMove, onRemove, tool: chosen, bed, bedScale, onScale, onPlace, bars, barWidth, idle, onBar, picked, onPick, encuadre }: Props) {
   const [ref, box] = useBox<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const svg = useRef<SVGSVGElement>(null)
@@ -62,21 +67,22 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
   const turned = division.pieces.every((p) => p.turned)
   const bw = turned ? bed.height : bed.width, bh = turned ? bed.width : bed.height
   // Caben siempre la matriz y la cama. Durante el arrastre la vista se aleja si hace falta, pero no se acerca.
-  const room = fit(Math.max(size.width, bw), Math.max(size.height, bh), box)
+  const room = fit(Math.max(size.width, bw), Math.max(size.height, bh), box) * encuadre.camara.zoom
   const k = drag ? Math.min(drag.k, room) : room
   const w = size.width * k, h = size.height * k
+  const part = visible(w, h, box, encuadre.camara)
   const ink = useMemo(() => inkPath(result.loops), [result.loops])
   const base = useMemo(() => result.base && inkPath(result.base), [result.base])
   const loose = useMemo(() => inkPath(result.loose.flat()), [result.loose])
   const plateWidth = result.size.width
+  const senales = useSenales(result.mask, result.maskSize)
+  const original = useOriginal(bitmap, layers.original, layers.relief, settings.invert)
 
-  useEffect(() => {
-    if (!w || !h) return
-    const dpr = Math.min(2, devicePixelRatio), c = canvas.current!, ctx = c.getContext('2d')!
-    c.width = Math.round(w * dpr)
-    c.height = Math.round(h * dpr)
-    const s = c.width / plateWidth
-    ctx.setTransform(s, 0, 0, -s, 0, c.height)
+  const heavy = useMemo(() => pesado(result.loops), [result.loops])
+  usePintura(canvas, w, part, heavy, (ctx, dpr) => {
+    const s = (w * dpr) / plateWidth, hoja = { w, h, part, dpr }
+    const inPlate = () => ctx.setTransform(s, 0, 0, -s, -part.left * dpr, (h - part.top) * dpr)
+    inPlate()
     if (base) {
       ctx.fillStyle = '#fff'
       ctx.fill(base, 'evenodd')
@@ -84,11 +90,18 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
       ctx.lineWidth = 1.5 / (s / dpr)
       ctx.stroke(base)
     }
-    ctx.fillStyle = result.baseStyle === 'none' ? '#4a4a4a' : '#a3a3a3'
-    ctx.fill(ink, 'evenodd')
-    ctx.fillStyle = '#e8590c'
-    ctx.fill(loose, 'evenodd')
-  }, [ink, base, loose, result.baseStyle, w, h, plateWidth])
+    if (original) pintarOriginal(ctx, original, bitmap, settings, hoja, settings.mirror)
+    inPlate()
+    if (layers.relief) {
+      ctx.fillStyle = result.baseStyle === 'none' ? '#4a4a4a' : '#a3a3a3'
+      ctx.fill(ink, 'evenodd')
+    }
+    if (layers.notices) {
+      ctx.fillStyle = '#e8590c'
+      ctx.fill(loose, 'evenodd')
+      pintarSenales(ctx, senales, hoja, settings.mirror)
+    }
+  }, [ink, base, loose, senales, original, layers.relief, layers.notices, result.baseStyle, plateWidth, settings.mirror, original && settings.rotation, original && settings.crop])
 
   const cuts = [
     ...division.cutsX.map((at, index) => ({ axis: 'x' as const, index, at, px: at * k, from: at, max: size.width })),
@@ -113,7 +126,6 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
       const bar = { ...draft, b: clamp(place(e)) }
       setDraft(undefined)
       if (tooShort(bar)) return
-      onGrab()
       onBar(bars.length, bar)
       onPick(bars.length)
     },
@@ -135,7 +147,6 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
       if (e.button) return
       e.stopPropagation()
       e.currentTarget.setPointerCapture(e.pointerId)
-      onGrab()
       onPick(index)
       held.current = { from: place(e), bar }
     },
@@ -149,13 +160,11 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
     onKeyDown: (e: KeyboardEvent) => {
       if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault()
-        onGrab()
         return onBar(index)
       }
       const d = { ArrowLeft: [-1, 0], ArrowDown: [0, -1], ArrowRight: [1, 0], ArrowUp: [0, 1] }[e.key]
       if (!d) return
       e.preventDefault()
-      onGrab()
       const far = e.shiftKey ? 10 : 1
       onBar(index, shifted(bar, part, d[0] * far, d[1] * far))
     },
@@ -202,7 +211,6 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
     if (e.button) return
     e.preventDefault()
     e.currentTarget.setPointerCapture(e.pointerId)
-    onGrab()
     const r = svg.current!.getBoundingClientRect(), long = Math.hypot(w, h)
     const cx = r.x + r.width / 2, cy = r.y + r.height / 2, ux = ((x ? 1 : -1) * w) / long, uy = ((y ? 1 : -1) * h) / long
     setDrag({ k, width: size.width, cx, cy, ux, uy, reach: (e.clientX - cx) * ux + (e.clientY - cy) * uy })
@@ -218,7 +226,6 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
     const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]
     if (!d) return
     e.preventDefault()
-    onGrab()
     onScale((size.width + d * (e.shiftKey ? 10 : 1)) / size.width)
   }
 
@@ -227,12 +234,12 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
     : { line: { x1: 0, x2: w, y1: h - ghost * k, y2: h - ghost * k }, x: w - 8, y: h - ghost * k + (h - ghost * k < 30 ? 20 : -8), end: true, from: size.height - ghost })
 
   return (
-    <div className="lienzo" ref={ref}>
-      <div className="cama" style={{ width: bw * k, height: bh * k }} />
+    <Lienzo encuadre={encuadre} fitRef={ref}>
+      {layers.bed && <div className="cama" style={{ width: bw * k, height: bh * k }} />}
       <div className={`hoja ${resizing ? 'ajustando' : ''} ${result.baseStyle === 'full' ? '' : 'calada'}`} style={{ width: w, height: h }}>
         <canvas ref={canvas} aria-hidden="true" />
         <svg ref={svg} className={tool || joining ? 'despiece cortando' : 'despiece'} {...placing} {...joiningHandlers} width={w} height={h} role="group" aria-label={t.piecesAlt(division.pieces.length)}>
-          {division.pieces.map((p) => {
+          {layers.cuts && division.pieces.map((p) => {
             const pw = p.width * k, ph = p.height * k, x = p.x * k, y = h - (p.y + p.height) * k
             const font = Math.min(22, pw / 3, ph / 2)
             const small = Math.min(12, pw / 9)
@@ -246,13 +253,13 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
               </g>
             )
           })}
-          {division.pins.map((p, i) => {
+          {layers.cuts && division.pins.map((p, i) => {
             const d = division.depth * k, x = p.x * k, y = h - p.y * k
             return p.vertical
               ? <line key={i} className="pasador" x1={x} x2={x} y1={y - d} y2={y + d} />
               : <line key={i} className="pasador" x1={x - d} x2={x + d} y1={y} y2={y} />
           })}
-          {cuts.map(({ axis, index, at, px, from, max }) => {
+          {layers.cuts && cuts.map(({ axis, index, at, px, from, max }) => {
             const line = axis === 'x' ? { x1: px, x2: px, y1: 0, y2: h } : { x1: 0, x2: w, y1: px, y2: px }
             const number = axis === 'x' ? index + 1 : division.cutsY.length - index
             const step = (e: KeyboardEvent) => {
@@ -263,7 +270,6 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
               const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]
               if (!d) return
               e.preventDefault()
-              onGrab()
               onMove!(axis, index, at + d * (e.shiftKey ? 10 : 1))
             }
             return (
@@ -274,7 +280,6 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
                 'aria-valuetext': t.cutAt(axis, from), onKeyDown: step,
                 onPointerDown: (e: PointerEvent) => {
                   e.currentTarget.setPointerCapture(e.pointerId)
-                  onGrab()
                   grip.current = at - pointer(axis, e)
                 },
                 onPointerMove: (e: PointerEvent) => {
@@ -318,9 +323,11 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
         ))}
         {drag && <span className="etiqueta viva">{t.pieceSize(size.width, size.height)}</span>}
       </div>
-      <div className="cama-borde" style={{ width: bw * k, height: bh * k }}>
-        <span className="etiqueta">{t.bedSize(bed.width, bed.height)}</span>
-      </div>
-    </div>
+      {layers.bed && (
+        <div className="cama-borde" style={{ width: bw * k, height: bh * k }}>
+          <span className="etiqueta">{t.bedSize(bed.width, bed.height)}</span>
+        </div>
+      )}
+    </Lienzo>
   )
 }

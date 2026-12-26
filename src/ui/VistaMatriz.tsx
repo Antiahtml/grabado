@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { Result } from '../worker.ts'
@@ -97,7 +97,7 @@ function createScene(host: HTMLElement): Scene {
   }
 }
 
-export function VistaMatriz({ result, apart }: { result: Result; apart: boolean }) {
+export function VistaMatriz({ result, apart, children }: { result: Result; apart: boolean; children?: ReactNode }) {
   const host = useRef<HTMLDivElement>(null)
   const scene = useRef<Scene>(undefined)
   const [failed, setFailed] = useState(false)
@@ -119,11 +119,11 @@ export function VistaMatriz({ result, apart }: { result: Result; apart: boolean 
   return (
     <>
       <div className="escena" ref={host} role="img" aria-label={t.plateAlt} />
-      <div className="camaras">
+      <div className="flotante abajo">
         {(['iso', 'top', 'side', 'under'] as const).map((v) => (
           <button key={v} type="button" onClick={() => scene.current?.look(v)}>{t[v]}</button>
         ))}
-        <span className="ayuda">{t.drag}</span>
+        {children}
       </div>
     </>
   )

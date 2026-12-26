@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { IDIOMAS, type Idioma } from './textos/index.ts'
 
 interface NumberProps {
@@ -73,11 +73,6 @@ export function Casilla({ label, checked, onChange, hint }: { label: string; che
       {hint && <p className="ayuda">{hint}</p>}
     </div>
   )
-}
-
-/** Papel con un grupo de controles. En pantallas pequeñas solo se ve el activo. */
-export function Grupo({ id, active, title, children }: { id: string; active: string; title: string; children: ReactNode }) {
-  return <section className={`grupo ${id} ${id === active ? 'activo' : ''}`}><h2>{title}</h2>{children}</section>
 }
 
 const FUENTES = ['alfa', 'maquina', 'anton', 'abril', 'mono', 'anton', 'alfa']

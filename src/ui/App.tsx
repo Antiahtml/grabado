@@ -1,23 +1,34 @@
-import { useCallback, useRef, useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { addCut, bedScale, divide, gridCuts, moveCut, pinHole, placeCut, pinLength, thinForPins } from '../core/division.ts'
 import { PRINTERS } from '../core/printers.ts'
 import { HEAVY_STEP, slug, FORMATS, type Format } from '../core/files.ts'
 import { packProject, PROJECT_EXTENSION, ProjectError, unpackProject } from '../core/project.ts'
 import { DEFAULTS, FULL, LIMITS, jointHeight, placement, plateSize, thickness, type Settings } from '../core/settings.ts'
-import { Casilla, Deslizador, Grupo, Medida, SelectorIdioma, Titulo } from './controles.tsx'
+import { ATAJOS, CTRL, tecla, useAtajos, type Atajo } from './atajos.ts'
+import { acercar, ENCAJADA, PASO, ZOOM, type Camara } from './camara.ts'
+import { CAPAS, CAPAS_INICIALES, PanelCapas, capasDesplegadas, MOVIL, tieneCapa, type Capa } from './capas.tsx'
+import { Casilla, Deslizador, Medida, SelectorIdioma, Titulo } from './controles.tsx'
 import { decode } from './decode.ts'
-import { cambiarIdioma, idiomaInicial, t, type Idioma } from './textos/index.ts'
+import { Icono } from './iconos.tsx'
+import { cambiarIdioma, IDIOMAS, idiomaInicial, t, type Idioma } from './textos/index.ts'
 import type { Job } from '../worker.ts'
+import type { Encuadre } from './Lienzo.tsx'
+import { useAjustes } from './useAjustes.ts'
 import { useMatriz } from './useMatriz.ts'
 import { VistaDespiece, type Axis, type Bar, type Tool } from './VistaDespiece.tsx'
 import { VistaEstampa } from './VistaEstampa.tsx'
 import { VistaMatriz } from './VistaMatriz.tsx'
 import { VistaRecorte } from './VistaRecorte.tsx'
+import { BarraMenus, Emergente, Ventana, type Menu } from './ventanas.tsx'
 
 type View = keyof typeof t.views
-const SECTIONS = ['notices', 'plate', 'division', 'image', 'frame', 'detail', 'download', 'project'] as const
-type Step = Pick<Settings, 'cutMode' | 'cutsX' | 'cutsY' | 'longSide' | 'bars'>
-type Section = (typeof SECTIONS)[number]
+/** Vistas que se eligen sobre el lienzo. La del recorte se abre con su herramienta. */
+const VIEWS = ['pieces', 'image', 'plate'] as const
+/** Pestañas del panel. Con `tool` se ven las opciones de la herramienta elegida. */
+const PANELS = ['image', 'plate', 'division'] as const
+type Panel = (typeof PANELS)[number] | 'tool'
+const TACTIL = matchMedia('(pointer: coarse)').matches
+const TOOLS = ['size', 'crop', 'cut', 'join', 'hand', 'zoom'] as const
 /** Por encima de este tamaño de píxel, la falta de resolución empieza a notarse en la estampa. */
 const COARSE_PIXEL = 0.25
 /** Por debajo de este grosor, en milímetros, una línea sin base se rompe con facilidad. */
@@ -34,19 +45,36 @@ export function App() {
   const [bitmap, setBitmap] = useState<ImageBitmap>()
   const [source, setSource] = useState<File>()
   const [formats, setFormats] = useState<Format[]>(['step', 'stl'])
-  const [settings, setSettings] = useState<Settings>(DEFAULTS)
+  const { settings, set, restart, undo: stepBack, redo: stepForward, canUndo, canRedo } = useAjustes()
   const [idioma, setIdioma] = useState<Idioma>(() => {
     const first = idiomaInicial()
     cambiarIdioma(first)
     return first
   })
-  const [section, setSection] = useState<Section>('plate')
-  const [tool, setTool] = useState<Tool>('size')
-  /** Tamaños y cortes anteriores, para deshacer. */
+  const [panel, choosePanel] = useState<Panel>('image')
+  const [layersOpen, setLayersOpen] = useState(capasDesplegadas)
+  const setPanel = (next: typeof panel) => {
+    choosePanel(next)
+    if (matchMedia(MOVIL).matches) setLayersOpen(false)
+  }
+  useEffect(() => {
+    // Color de la barra del navegador en móviles: el de la portada o el del programa.
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', source ? '#2b2b2d' : '#1c6156')
+  }, [source])
+  useEffect(() => {
+    // Al girar el móvil o estrechar la ventana, vuelven los ajustes.
+    const small = matchMedia(MOVIL), fold = () => { if (small.matches) setLayersOpen(false) }
+    small.addEventListener('change', fold)
+    return () => small.removeEventListener('change', fold)
+  }, [])
+  const [exporting, setExporting] = useState(false)
+  const [tool, setTool] = useState<Tool | 'hand' | 'zoom'>('size')
   const [picked, setPicked] = useState<number>()
-  const [past, setPast] = useState<Step[]>([])
   const [view, setView] = useState<View>('pieces')
-  const [marks, setMarks] = useState(true)
+  /** Zoom y posición de cada vista plana. */
+  const [cameras, setCameras] = useState<Partial<Record<View, Camara>>>({})
+  const shortcuts = useAtajos()
+  const [layers, setLayers] = useState(CAPAS_INICIALES)
   const [apart, setApart] = useState(false)
   const [opening, setOpening] = useState(false)
   const [error, setError] = useState('')
@@ -54,8 +82,12 @@ export function App() {
   const input = useRef<HTMLInputElement>(null)
   const latest = useRef(0)
   const { result, failed, busy, prepare, progress } = useMatriz(bitmap, settings)
-  const set = useCallback((change: Partial<Settings>) => setSettings((s) => ({ ...s, ...change })), [])
 
+  const clean = () => {
+    setTool('size')
+    setPicked(undefined)
+    setCameras({})
+  }
   const open = async (file?: File) => {
     if (!file) return
     const turn = ++latest.current
@@ -69,20 +101,18 @@ export function App() {
         if (turn !== latest.current) return
         setBitmap(next)
         setSource(image)
-        setSettings(project.settings)
-        setPast([])
-        setTool('size')
+        restart(project.settings)
+        clean()
         setFormats(project.formats)
         return
       }
       const next = await decode(file)
       if (turn !== latest.current) return
-      setPast([])
-      setTool('size')
+      clean()
       setBitmap(next)
       setSource(file)
       // El recorte, el giro y los cortes son de la imagen anterior; las medidas y los ajustes se conservan.
-      set({ crop: FULL, rotation: 0, thicken: false, cutMode: 'grid', cutsX: [], cutsY: [], bars: [] })
+      restart({ crop: FULL, rotation: 0, thicken: false, cutMode: 'grid', cutsX: [], cutsY: [], bars: [] })
     } catch (e) {
       if (turn !== latest.current) return
       setError(e instanceof ProjectError ? (e.reason === 'newer' ? t.errors.newer : t.errors.project) : (e as Error).message)
@@ -101,23 +131,19 @@ export function App() {
       onChange={(e) => { void open(e.target.files?.[0]); e.target.value = '' }}
     />
   )
-  const language = (
-    <SelectorIdioma
-      label={t.language} value={idioma}
-      onChange={(next) => {
-        cambiarIdioma(next)
-        setIdioma(next)
-        setError('')
-      }}
-    />
-  )
+  const chooseLanguage = (next: Idioma) => {
+    cambiarIdioma(next)
+    setIdioma(next)
+    setError('')
+  }
   const errorBox = error && <p className="error" role="alert">{error}</p>
 
+  shortcuts.current = undefined
   if (!bitmap || !source) {
     return (
       <main className={`inicio ${over ? 'encima' : ''}`} {...drop}>
         {picker}
-        {language}
+        <SelectorIdioma label={t.language} value={idioma} onChange={chooseLanguage} />
         <Titulo text={t.title} />
         <div className="soltar">
           <p className="lema">{t.intro}</p>
@@ -187,14 +213,11 @@ export function App() {
   const side = { x: size.width, y: size.height }
   const setCuts = (axis: Axis, cuts: number[]) => set(axis === 'x' ? { cutsX: cuts } : { cutsY: cuts })
   const move = (axis: Axis, i: number, mm: number) => setCuts(axis, moveCut(axis === 'x' ? s.cutsX : s.cutsY, i, mm, side[axis]))
-  const remember = () => setPast((p) => [...p.slice(-49), { cutMode: s.cutMode, cutsX: s.cutsX, cutsY: s.cutsY, longSide: s.longSide, bars: s.bars }])
-  const same = (a: Step) => a.cutMode === s.cutMode && a.longSide === s.longSide && a.cutsX.join() === s.cutsX.join() && a.cutsY.join() === s.cutsY.join() && a.bars.join() === s.bars.join()
-  const undoable = past.findLastIndex((p) => !same(p))
-  const undo = () => {
-    set(past[undoable])
-    if (past[undoable].cutMode === 'grid' && tool !== 'join') setTool('size')
-    setPast(past.slice(0, undoable))
+  const travel = (go: () => void) => {
+    go()
+    setPicked(undefined)
   }
+  const undo = () => travel(stepBack), redo = () => travel(stepForward)
   const { toPlate, toImage } = placement(bitmap, s)
   const bars = s.bars.map(([x1, y1, x2, y2]): Bar => ({ a: toPlate([x1, y1]), b: toPlate([x2, y2]) }))
   const setBar = (index: number, bar?: Bar) => {
@@ -208,19 +231,22 @@ export function App() {
   }
   /** Solo hay uniones sin base; los cortes, al revés. */
   const joining = tool === 'join' && bare
-  const activeTool = joining || (manual && !bare && tool !== 'join') ? tool : 'size'
+  const cutting = tool === 'x' || tool === 'y'
+  /** Lo que se puede hacer sobre el dibujo. Nada, si la herramienta no sirve con esta base. */
+  const activeTool = tool === 'size' || joining || (cutting && manual && !bare) ? tool : undefined
+  const navigating = tool === 'hand' || tool === 'zoom' ? tool : undefined
+  const shownTool = navigating ?? (view === 'original' ? 'crop' : cutting ? 'cut' : tool as 'size' | 'join')
   /** Con el ratón se dibuja en la vista. Con el teclado aparece en el centro y se mueve con las flechas. */
   const chooseJoin = (keyboard: boolean) => {
     setTool('join')
     setPicked(undefined)
     setView('pieces')
+    setPanel('tool')
     if (!keyboard) return
-    remember()
     const x = size.width / 2, y = size.height / 2, half = Math.min(10, size.width / 4)
     setBar(s.bars.length, { a: [x - half, y], b: [x + half, y] })
   }
   const removeCut = (axis: Axis, i: number) => {
-    remember()
     setCuts(axis, (axis === 'x' ? s.cutsX : s.cutsY).filter((_, j) => j !== i))
   }
   /** Con el ratón, el corte se coloca en la vista. Con el teclado, se añade en medio de la franja más ancha. */
@@ -228,15 +254,38 @@ export function App() {
     setMode('manual', axis)
     const added = keyboard && addCut(axis === 'x' ? s.cutsX : s.cutsY, side[axis])
     if (added) {
-      remember()
       setCuts(axis, added)
     }
   }
+  const setLayer = (id: Capa, on: boolean) => {
+    setLayers((l) => ({ ...l, [id]: on }))
+    // No se corta sobre una capa oculta.
+    if (id === 'cuts' && !on && cutting) setTool('size')
+  }
   const setMode = (cutMode: Settings['cutMode'], axis: Axis = 'x') => {
-    if (cutMode !== s.cutMode) remember()
     set({ cutMode })
     setTool(cutMode === 'manual' ? axis : 'size')
-    if (cutMode === 'manual') setView('pieces')
+    setPanel(cutMode === 'manual' ? 'tool' : 'division')
+    if (cutMode !== 'manual') return
+    setView('pieces')
+    setLayers((l) => ({ ...l, cuts: true }))
+  }
+  const pickTool = (next: (typeof TOOLS)[number]) => {
+    setPanel('tool')
+    if (next === 'hand' || next === 'zoom') {
+      setTool(next)
+      if (view === 'plate') setView('pieces')
+      return
+    }
+    setView(next === 'crop' ? 'original' : 'pieces')
+    if (next === 'size' || next === 'crop') setTool('size')
+    else if (next === 'join') {
+      setTool('join')
+      setPicked(undefined)
+    } else if (next === 'cut') {
+      if (bare) setTool('x')
+      else setMode('manual', tool === 'y' ? 'y' : 'x')
+    }
   }
   /** Los horizontales se numeran y se miden desde arriba, como los códigos. */
   const cutRows = (axis: Axis) => {
@@ -299,83 +348,298 @@ export function App() {
   }
 
   const warnings = notices.filter((x) => x.kind !== 'ok').length
+  /** Sin nada que imprimir, el aviso se ve también sobre el dibujo. */
+  const grave = notices.find((x) => ['run', 'empty', 'full'].includes(x.key))
+
+  const toolNames = { size: t.toolSize, crop: t.frame, cut: t.toolCut, join: t.addJoin, hand: t.toolHand, zoom: t.toolZoom }
+  const panelNames = { image: t.image, plate: t.plate, division: t.pieces }
+  const handHint = TACTIL ? t.handTouch : t.handHint, zoomHint = TACTIL ? t.zoomTouch : t.zoomHint(CTRL)
+  const hint = navigating && view !== 'plate' ? (navigating === 'hand' ? handHint : zoomHint) : view === 'original' ? t.cropHint : view === 'plate' ? t.drag : view === 'image' || !activeTool ? ''
+    : activeTool === 'size' ? t.sizeHint : joining ? t.barHint : t.cutHint
+  const flat = view !== 'plate'
+  const camera = cameras[view] ?? ENCAJADA
+  const moveCamera = (change: (c: Camara) => Camara) => setCameras((all) => ({ ...all, [view]: change(all[view] ?? ENCAJADA) }))
+  const encuadre: Encuadre = { camara: camera, onCamara: moveCamera, nav: navigating }
+  const zoomIn = () => moveCamera((c) => acercar(c, PASO)), zoomOut = () => moveCamera((c) => acercar(c, 1 / PASO))
+  const fitView = () => moveCamera(() => ENCAJADA)
+  const pickFile = () => input.current!.click()
+  const showExport = () => {
+    setError('')
+    setExporting(true)
+  }
+  const actions: Record<Atajo, () => void> = {
+    open: () => { if (!opening) pickFile() }, save: () => void saveProject(), export: showExport, undo, redo,
+    size: () => pickTool('size'), crop: () => pickTool('crop'), cut: () => pickTool('cut'), join: () => pickTool('join'),
+    hand: () => pickTool('hand'), zoom: () => pickTool('zoom'),
+    zoomIn: () => { if (flat) zoomIn() }, zoomOut: () => { if (flat) zoomOut() }, fit: () => { if (flat) fitView() },
+  }
+  shortcuts.current = (id) => actions[id]()
+  const menus: Menu[] = [
+    { id: 'file', label: t.menuFile, items: [
+      { label: t.openProject, onClick: pickFile, disabled: opening, keys: tecla('open') },
+      { label: t.save, onClick: () => void saveProject(), hint: t.projectHint, keys: tecla('save') },
+      null,
+      { label: t.export, onClick: showExport, keys: tecla('export') },
+    ] },
+    { id: 'edit', label: t.menuEdit, items: [
+      { label: t.undo, onClick: undo, disabled: !canUndo, keys: tecla('undo') },
+      { label: t.redo, onClick: redo, disabled: !canRedo, keys: tecla('redo') },
+      null,
+      { label: t.left, onClick: () => turn(-90) },
+      { label: t.right, onClick: () => turn(90) },
+      { label: t.noCrop, onClick: () => set({ crop: FULL }), disabled: !cropped },
+      null,
+      { label: t.reset, onClick: () => set({ ...DEFAULTS, bedWidth: s.bedWidth, bedDepth: s.bedDepth, bedMargin: s.bedMargin }) },
+    ] },
+    { id: 'view', label: t.menuView, items: [
+      ...VIEWS.map((v) => ({ label: t.views[v], checked: view === v, onClick: () => setView(v) })),
+      null,
+      { label: t.zoomIn, onClick: zoomIn, disabled: !flat, keys: tecla('zoomIn') },
+      { label: t.zoomOut, onClick: zoomOut, disabled: !flat, keys: tecla('zoomOut') },
+      { label: t.fit, onClick: fitView, disabled: !flat, keys: tecla('fit') },
+      null,
+      ...CAPAS.map((id) => ({ label: t.layerNames[id], checked: layers[id], disabled: !tieneCapa(view, id), onClick: () => setLayer(id, !layers[id]) })),
+      null,
+      { label: t.apart, checked: apart, disabled: !divided, onClick: () => { setApart(!apart); setView('plate') } },
+    ] },
+    { id: 'language', label: t.language, items: (Object.keys(IDIOMAS) as Idioma[]).map((x) => (
+      { label: IDIOMAS[x].nombre, lang: IDIOMAS[x].codigo, checked: idioma === x, onClick: () => chooseLanguage(x) }
+    )) },
+  ]
+
+  const measures = (
+    <>
+      <Medida label={t.width} value={size.width} {...limits('width')} step={0.1} unit="mm" onChange={setSide('width')} />
+      <Medida label={t.height} value={size.height} {...limits('height')} step={0.1} unit="mm" onChange={setSide('height')} />
+    </>
+  )
+  const cutModes = (
+    <div className="grupo-botones" role="group" aria-label={t.cutMode}>
+      {(['grid', 'manual'] as const).map((m) => (
+        <button key={m} type="button" aria-pressed={s.cutMode === m} onClick={() => setMode(m)}>{t.cutModes[m]}</button>
+      ))}
+    </div>
+  )
+  const state = <p role="status">{divided ? t.split(pieces.length, size.width, size.height) : pieces[0].fits ? t.whole : t.uncut}</p>
+
+  const zoomField = (
+    <Medida label={t.toolZoom} value={camera.zoom * 100} min={ZOOM.min * 100} max={ZOOM.max * 100} step={1} unit="%" onChange={(v) => moveCamera((c) => acercar(c, v / 100 / c.zoom))} />
+  )
+  const toolPanels = {
+    hand: () => <p>{handHint}</p>,
+    zoom: () => <>
+      {flat && zoomField}
+      <p className="ayuda">{zoomHint}</p>
+      <button type="button" disabled={!flat} onClick={fitView}>{t.fit}</button>
+    </>,
+    size: () => <>
+      {measures}
+      <p className="ayuda">{t.locked}</p>
+      {state}
+    </>,
+    crop: () => <>
+      <div className="grupo-botones">
+        <button type="button" onClick={() => turn(-90)}>{t.left}</button>
+        <button type="button" onClick={() => turn(90)}>{t.right}</button>
+      </div>
+      <Deslizador label={t.angle} value={s.rotation - quarter} min={-44} max={44} step={0.5} unit="°" onChange={(a) => set({ rotation: quarter + a })} />
+      {t.crop.map((label, i) => (
+        <Medida key={label} label={label} value={cuts[i] * 100} min={0} max={95} step={0.1} unit="%" onChange={setCut(i)} />
+      ))}
+      <button type="button" disabled={!cropped} onClick={() => set({ crop: FULL })}>{t.noCrop}</button>
+    </>,
+    cut: () => (bare ? <>
+      <p>{t.bareWhole}</p>
+      <button type="button" onClick={() => { set({ baseStyle: 'outline' }); setMode('manual') }}>{t.useOutline}</button>
+    </> : <>
+      {cutModes}
+      <div className="grupo-botones" role="group" aria-label={t.toolCut}>
+        {(['x', 'y'] as const).map((axis) => (
+          <button key={axis} type="button" aria-pressed={activeTool === axis} onClick={(e) => chooseTool(axis, !e.detail)}>{axis === 'x' ? t.addX : t.addY}</button>
+        ))}
+      </div>
+      <p className="ayuda">{t.manualHint}</p>
+      {manual && <>
+        {cutRows('x')}
+        {cutRows('y')}
+        <button type="button" onClick={() => set(gridCuts(size, s))}>{t.resetCuts}</button>
+      </>}
+      {state}
+    </>),
+    join: () => (bare ? <>
+      <p className="ayuda">{t.barsHint}</p>
+      <Medida label={t.barWidth} value={s.barWidth} {...LIMITS.barWidth} step={0.5} unit="mm" onChange={(barWidth) => set({ barWidth })} />
+      <Medida label={t.joinHeight} value={s.joinHeight} {...LIMITS.joinHeight} step={0.1} unit="mm" onChange={(joinHeight) => set({ joinHeight })} />
+      {/* Sin ratón, la unión aparece en el centro y se mueve con las flechas. */}
+      <button type="button" className="solo-teclado" onClick={() => chooseJoin(true)}>{t.drawJoin}</button>
+      {bars.length > 0 && <>
+        <p>{t.bars(bars.length)}</p>
+        <button type="button" disabled={picked === undefined || picked >= bars.length} onClick={() => setBar(picked!)}>{t.removeBar}</button>
+        <button type="button" onClick={() => set({ bars: [] })}>{t.removeBars}</button>
+      </>}
+    </> : <>
+      <p>{t.onlyBare}</p>
+      <button type="button" onClick={() => set({ baseStyle: 'none' })}>{t.useBare}</button>
+    </>),
+  }
+
+  const panels = {
+    image: () => <>
+      <Deslizador label={t.threshold} value={s.threshold} {...LIMITS.threshold} step={1} hint={t.thresholdHint} onChange={(threshold) => set({ threshold })} />
+      <Deslizador label={t.brightness} value={s.brightness} {...LIMITS.brightness} step={1} onChange={(brightness) => set({ brightness })} />
+      <Deslizador label={t.contrast} value={s.contrast} {...LIMITS.contrast} step={1} onChange={(contrast) => set({ contrast })} />
+      <Deslizador label={t.blur} value={s.blur} {...LIMITS.blur} step={0.1} unit="px" onChange={(blur) => set({ blur })} />
+      <Deslizador label={t.tolerance} value={s.tolerance} {...LIMITS.tolerance} step={0.05} ends={t.toleranceEnds} onChange={(tolerance) => set({ tolerance })} />
+      <Deslizador label={t.minArea} value={s.minArea} {...LIMITS.minArea} step={0.1} unit="mm²" onChange={(minArea) => set({ minArea })} />
+      <Casilla label={t.invert} checked={s.invert} onChange={(invert) => set({ invert })} />
+      <hr />
+      <Medida label={t.minWidth} value={s.minWidth} {...LIMITS.minWidth} step={0.05} unit="mm" onChange={(minWidth) => set({ minWidth })} />
+      <p className="ayuda">{t.minWidthHint}</p>
+    </>,
+    plate: () => <>
+      {measures}
+      <hr />
+      <div className="grupo-botones" role="group" aria-label={t.baseStyle}>
+        {(['full', 'outline', 'none'] as const).map((b) => (
+          <button key={b} type="button" aria-pressed={s.baseStyle === b} onClick={() => set({ baseStyle: b })}>{t.baseStyles[b]}</button>
+        ))}
+      </div>
+      <p className="ayuda">{t.baseHints[s.baseStyle]}</p>
+      {s.baseStyle === 'outline' && <Medida label={t.baseMargin} value={s.baseMargin} {...LIMITS.baseMargin} step={0.5} unit="mm" onChange={(baseMargin) => set({ baseMargin })} />}
+      {bare ? <>
+        <Medida label={t.lineHeight} value={s.lineHeight} {...LIMITS.lineHeight} step={0.1} unit="mm" onChange={(lineHeight) => set({ lineHeight })} />
+        <Casilla label={t.joinLoose} checked={s.joinLoose} onChange={(joinLoose) => set({ joinLoose })} hint={t.joinHint} />
+        {(s.joinLoose || bars.length > 0) && <Medida label={t.joinHeight} value={s.joinHeight} {...LIMITS.joinHeight} step={0.1} unit="mm" onChange={(joinHeight) => set({ joinHeight })} />}
+        {s.joinLoose && fresh && <p className="ayuda">{t.joints(result.joints.length, jointHeight(s), s.lineHeight - jointHeight(s))}</p>}
+        <button type="button" onClick={() => chooseJoin(false)}>{t.drawJoin}</button>
+        <Casilla label={t.faceDown} checked={s.faceDown} onChange={(faceDown) => set({ faceDown })} hint={t.faceDownHint} />
+      </> : <>
+        <Medida label={t.base} value={s.base} {...LIMITS.base} step={0.1} unit="mm" onChange={(base) => set({ base })} />
+        <Medida label={t.relief} value={s.relief} {...LIMITS.relief} step={0.1} unit="mm" onChange={(relief) => set({ relief })} />
+        <p className="ayuda">{t.total(s.base + s.relief)}</p>
+      </>}
+      <hr />
+      <Casilla label={t.mirror} checked={s.mirror} onChange={(mirror) => set({ mirror })} hint={t.mirrorHint} />
+      {fresh && !empty && <p className="ayuda">{t.usage(result.volume, Math.round(100 * (1 - result.volume / result.fullVolume)))}</p>}
+    </>,
+    division: () => <>
+      {state}
+      <div className="campo">
+        <label htmlFor="impresora">{t.printer}</label>
+        <select
+          id="impresora" value={printer}
+          onChange={(e) => { const p = PRINTERS[+e.target.value]; if (p) set({ bedWidth: p.width, bedDepth: p.depth }) }}
+        >
+          {PRINTERS.map((p, i) => <option key={p.name} value={i}>{t.printerName(p.name, p.width, p.depth)}</option>)}
+          {printer < 0 && <option value={-1}>{t.otherPrinter}</option>}
+        </select>
+      </div>
+      <Medida label={t.bedWidth} value={s.bedWidth} {...LIMITS.bedWidth} step={1} unit="mm" onChange={(bedWidth) => set({ bedWidth })} />
+      <Medida label={t.bedDepth} value={s.bedDepth} {...LIMITS.bedDepth} step={1} unit="mm" onChange={(bedDepth) => set({ bedDepth })} />
+      <Medida label={t.bedMargin} value={s.bedMargin} {...LIMITS.bedMargin} step={0.5} unit="mm" onChange={(bedMargin) => set({ bedMargin })} />
+      <p className="ayuda">{t.bedMarginHint}</p>
+      <Casilla label={t.allowTurn} checked={s.allowTurn} onChange={(allowTurn) => set({ allowTurn })} />
+      <hr />
+      {bare ? <p className="ayuda">{t.bareWhole}</p> : <>
+        {cutModes}
+        {!manual && <p className="ayuda">{t.gridHint}</p>}
+      </>}
+      {divided && <>
+        <Casilla label={t.pins} checked={s.pins} onChange={(pins) => set({ pins })} hint={t.pinsHint} />
+        {s.pins && <Medida label={t.clearance} value={s.pinClearance} {...LIMITS.pinClearance} step={0.05} unit="mm" onChange={(pinClearance) => set({ pinClearance })} />}
+        {division.pins.length > 0 && <p className="ayuda">{t.pinsNeeded(division.pins.length, pinLength(division.depth), pinHole(s))}</p>}
+        <Casilla label={t.labels} checked={s.labels} onChange={(labels) => set({ labels })} hint={t.labelsHint} />
+      </>}
+    </>,
+  }
 
   return (
     <div className={`taller ${over ? 'encima' : ''}`} {...drop}>
       {picker}
       <header>
         <Titulo text={t.title} />
-        <span className="archivo" title={source.name}>{source.name}</span>
-        {language}
-        <button type="button" disabled={opening} onClick={() => input.current!.click()}>{opening ? t.opening : t.openProject}</button>
+        <BarraMenus menus={menus} />
+        <span className="archivo" title={source.name}>{opening ? t.opening : source.name}</span>
+        <button type="button" className="solo-icono" aria-label={t.undo} title={`${t.undo} (${tecla('undo')})`} disabled={!canUndo} onClick={undo}><Icono name="undo" /></button>
+        <button type="button" className="solo-icono" aria-label={t.redo} title={`${t.redo} (${tecla('redo')})`} disabled={!canRedo} onClick={redo}><Icono name="redo" /></button>
+        <button type="button" className="principal" onClick={showExport}>{t.export}</button>
       </header>
 
+      <div className="herramientas" role="group" aria-label={t.viewsTools}>
+        {TOOLS.map((x) => (
+          <button
+            key={x} type="button" className="solo-icono" aria-label={toolNames[x]} title={`${toolNames[x]} (${tecla(x)})`} aria-keyshortcuts={ATAJOS[x]}
+            aria-pressed={shownTool === x && (navigating ? flat : view === 'pieces' || view === 'original')} onClick={() => pickTool(x)}
+          >
+            <Icono name={x} />
+          </button>
+        ))}
+      </div>
+
       <main className="vista">
-        <div className="pestanas" role="group" aria-label={t.viewsLabel}>
-          {(Object.keys(t.views) as View[]).map((v) => (
+        {view === 'original' && <VistaRecorte encuadre={encuadre} bitmap={bitmap} settings={s} onCrop={(crop) => set({ crop })} />}
+        {view === 'image' && result && <VistaEstampa encuadre={encuadre} result={result} bitmap={bitmap} settings={s} layers={layers} />}
+        {view === 'pieces' && result && (
+          <VistaDespiece
+            encuadre={encuadre} result={result} bitmap={bitmap} settings={s} layers={layers} size={size} division={division} onMove={manual && !bare ? move : undefined}
+            onRemove={removeCut} tool={activeTool} bars={bare ? bars : []} barWidth={s.barWidth} idle={fresh ? result.idle : []} onBar={setBar} picked={picked} onPick={setPicked}
+            bed={{ width: s.bedWidth, height: s.bedDepth }} bedScale={bedScale(size, s)}
+            onScale={(factor) => {
+              const long = s.longSide * factor
+              setSide(size.width >= size.height ? 'width' : 'height')(Math.abs(factor - bedScale(size, s)) < 1e-9 ? long : Math.round(long))
+            }}
+            onPlace={(axis, mm) => {
+              setCuts(axis, placeCut(axis === 'x' ? s.cutsX : s.cutsY, mm, side[axis]))
+            }}
+          />
+        )}
+        {view === 'plate' && result && (
+          <VistaMatriz result={result} apart={apart}>
+            {divided && <Casilla label={t.apart} checked={apart} onChange={setApart} />}
+          </VistaMatriz>
+        )}
+        <div className="flotante arriba" role="group" aria-label={t.viewsLabel}>
+          {VIEWS.map((v) => (
             <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}>{t.views[v]}</button>
           ))}
         </div>
-        <div className="marco">
-          {view === 'original' && <VistaRecorte bitmap={bitmap} settings={s} onCrop={(crop) => set({ crop })} />}
-          {view === 'image' && result && <VistaEstampa result={result} mirror={s.mirror} marks={marks} />}
-          {view === 'pieces' && result && (
-            <VistaDespiece
-              result={result} size={size} division={division} onMove={manual && !bare ? move : undefined}
-              onGrab={remember} onRemove={removeCut} tool={activeTool} bars={bare ? bars : []} barWidth={s.barWidth} idle={fresh ? result.idle : []} onBar={setBar} picked={picked} onPick={setPicked}
-              bed={{ width: s.bedWidth, height: s.bedDepth }} bedScale={bedScale(size, s)}
-              onScale={(factor) => {
-                const long = s.longSide * factor
-                setSide(size.width >= size.height ? 'width' : 'height')(Math.abs(factor - bedScale(size, s)) < 1e-9 ? long : Math.round(long))
-              }}
-              onPlace={(axis, mm) => {
-                remember()
-                setCuts(axis, placeCut(axis === 'x' ? s.cutsX : s.cutsY, mm, side[axis]))
-              }}
-            />
-          )}
-          {view === 'plate' && result && <VistaMatriz result={result} apart={apart} />}
-        </div>
-        {view === 'pieces' && (
-          <div className="camaras" role="group" aria-label={t.viewsTools}>
-            <button type="button" aria-pressed={activeTool === 'size'} onClick={() => setTool('size')}>{t.toolSize}</button>
-            {(['x', 'y'] as const).map((axis) => (
-              <button key={axis} type="button" disabled={bare} aria-pressed={activeTool === axis} onClick={(e) => chooseTool(axis, !e.detail)}>
-                {axis === 'x' ? t.addX : t.addY}
-              </button>
-            ))}
-            <button type="button" disabled={!bare} aria-pressed={joining} onClick={(e) => chooseJoin(!e.detail)}>{t.addJoin}</button>
-            {joining && picked !== undefined && picked < bars.length && (
-              <button type="button" onClick={() => { remember(); setBar(picked) }}>{t.removeBar}</button>
-            )}
-            <button type="button" disabled={undoable < 0} onClick={undo}>{t.undo}</button>
-            <span className="ayuda">{activeTool === 'size' ? t.sizeHint : joining ? t.barHint : t.cutHint}</span>
+        {(error || grave) && !exporting && (
+          <div className="mensaje" role="alert">
+            <p>{error || grave!.text}</p>
+            {error && <button type="button" className="solo-icono" aria-label={t.close} title={t.close} onClick={() => setError('')}><Icono name="close" /></button>}
           </div>
         )}
-        <div className="pie">
-          <strong>{t.measures(size.width, size.height, thickness(s))}</strong>
-          {view === 'image' && <Casilla label={t.marks} checked={marks} onChange={setMarks} />}
-          {view === 'pieces' && <span>{t.piecesSide}</span>}
-          {view === 'plate' && divided && <Casilla label={t.apart} checked={apart} onChange={setApart} />}
-          <span role="status">{busy ? t.working : ''}</span>
-        </div>
       </main>
 
-      <nav className="secciones" aria-label={t.sections}>
-        {SECTIONS.map((x) => (
-          <button key={x} type="button" aria-pressed={section === x} onClick={() => {
-            setSection(x)
-            document.querySelector('aside')!.scrollTo(0, 0)
-          }}>
-            {x === 'notices' && warnings ? `${t.notices} (${warnings})` : t[x]}
-          </button>
-        ))}
-      </nav>
+      <aside aria-label={t.sections}>
+        <div className="pestanas" role="group" aria-label={t.sections}>
+          {PANELS.map((x) => (
+            <button key={x} type="button" aria-pressed={panel === x} onClick={() => setPanel(x)}>{panelNames[x]}</button>
+          ))}
+        </div>
+        <section className="panel" key={panel === 'tool' ? shownTool : panel}>
+          <h2 className={panel === 'tool' ? '' : 'oculto'}>{panel === 'tool' ? toolNames[shownTool] : panelNames[panel]}</h2>
+          {panel === 'tool' ? toolPanels[shownTool]() : panels[panel]()}
+        </section>
+        <PanelCapas view={view} layers={layers} onLayer={setLayer} open={layersOpen} onOpen={setLayersOpen} />
+      </aside>
 
-      <aside>
-        {errorBox}
-        <Grupo id="notices" active={section} title={t.notices}>
-          <ul className="avisos" aria-live="polite">
+      <footer>
+        <strong>{t.measures(size.width, size.height, thickness(s))}</strong>
+        <span className="pista">{view === 'pieces' ? `${t.piecesSide}. ${hint}` : hint}</span>
+        <span role="status">{busy ? t.working : ''}</span>
+        {flat && (
+          <div className="zoom" role="group" aria-label={t.toolZoom}>
+            <button type="button" aria-label={t.zoomOut} title={`${t.zoomOut} (${tecla('zoomOut')})`} onClick={zoomOut}>−</button>
+            <button type="button" title={`${t.fit} (${tecla('fit')})`} onClick={fitView}>{t.percent(camera.zoom * 100)}</button>
+            <button type="button" aria-label={t.zoomIn} title={`${t.zoomIn} (${tecla('zoomIn')})`} onClick={zoomIn}>+</button>
+          </div>
+        )}
+        <Emergente
+          title={t.notices} className={warnings ? 'con-avisos' : ''}
+          label={<><Icono name={warnings ? 'warning' : 'ok'} /><span aria-live="polite">{t.noticeCount(warnings)}</span></>}
+        >
+          <ul className="avisos">
             {notices.map((x) => (
               <li key={x.key} className={x.kind}>
                 {x.text}
@@ -383,155 +647,43 @@ export function App() {
               </li>
             ))}
           </ul>
-        </Grupo>
-        <Grupo id="plate" active={section} title={t.plate}>
-          <div className="par">
-            <Medida label={t.width} value={size.width} {...limits('width')} step={0.1} unit="mm" onChange={setSide('width')} />
-            <Medida label={t.height} value={size.height} {...limits('height')} step={0.1} unit="mm" onChange={setSide('height')} />
-          </div>
-          <p className="ayuda">{t.locked}</p>
-          <div className="medida">
-            <span id="tipo-base">{t.baseStyle}</span>
-            <div className="trio" role="group" aria-labelledby="tipo-base">
-              {(['full', 'outline', 'none'] as const).map((b) => (
-                <button key={b} type="button" aria-pressed={s.baseStyle === b} onClick={() => set({ baseStyle: b })}>{t.baseStyles[b]}</button>
-              ))}
-            </div>
-          </div>
-          <p className="ayuda">{t.baseHints[s.baseStyle]}</p>
-          {s.baseStyle === 'outline' && <Medida label={t.baseMargin} value={s.baseMargin} {...LIMITS.baseMargin} step={0.5} unit="mm" onChange={(baseMargin) => set({ baseMargin })} />}
-          {bare && <Medida label={t.lineHeight} value={s.lineHeight} {...LIMITS.lineHeight} step={0.1} unit="mm" onChange={(lineHeight) => set({ lineHeight })} />}
-          {bare && <>
-            <Casilla label={t.joinLoose} checked={s.joinLoose} onChange={(joinLoose) => set({ joinLoose })} hint={t.joinHint} />
-            {!joining && <button type="button" onClick={() => chooseJoin(false)}>{t.drawJoin}</button>}
-            {(joining || bars.length > 0) && <>
-              <p className="ayuda">{t.barsHint}</p>
-              <Medida label={t.barWidth} value={s.barWidth} {...LIMITS.barWidth} step={0.5} unit="mm" onChange={(barWidth) => set({ barWidth })} />
-              {bars.length > 0 && <p className="ayuda">{t.bars(bars.length)}</p>}
-              {bars.length > 0 && <button type="button" onClick={() => { remember(); set({ bars: [] }) }}>{t.removeBars}</button>}
-            </>}
-            {(s.joinLoose || bars.length > 0) && <Medida label={t.joinHeight} value={s.joinHeight} {...LIMITS.joinHeight} step={0.1} unit="mm" onChange={(joinHeight) => set({ joinHeight })} />}
-            {s.joinLoose && fresh && <p className="ayuda">{t.joints(result.joints.length, jointHeight(s), s.lineHeight - jointHeight(s))}</p>}
-            <Casilla label={t.faceDown} checked={s.faceDown} onChange={(faceDown) => set({ faceDown })} hint={t.faceDownHint} />
-          </>}
-          {!bare && <div className="par">
-            <Medida label={t.base} value={s.base} {...LIMITS.base} step={0.1} unit="mm" onChange={(base) => set({ base })} />
-            <Medida label={t.relief} value={s.relief} {...LIMITS.relief} step={0.1} unit="mm" onChange={(relief) => set({ relief })} />
-          </div>}
-          {!bare && <p className="ayuda">{t.total(s.base + s.relief)}</p>}
-          {fresh && !empty && <p className="ayuda">{t.usage(result.volume, Math.round(100 * (1 - result.volume / result.fullVolume)))}</p>}
-          <Casilla label={t.mirror} checked={s.mirror} onChange={(mirror) => set({ mirror })} hint={t.mirrorHint} />
-        </Grupo>
-        <Grupo id="division" active={section} title={t.division}>
-          <p role="status">{divided ? t.split(pieces.length, size.width, size.height) : pieces[0].fits ? t.whole : t.uncut}</p>
-          <div className="medida">
-            <label htmlFor="impresora">{t.printer}</label>
-            <select
-              id="impresora" value={printer}
-              onChange={(e) => { const p = PRINTERS[+e.target.value]; if (p) set({ bedWidth: p.width, bedDepth: p.depth }) }}
-            >
-              {PRINTERS.map((p, i) => <option key={p.name} value={i}>{t.printerName(p.name, p.width, p.depth)}</option>)}
-              {printer < 0 && <option value={-1}>{t.otherPrinter}</option>}
-            </select>
-          </div>
-          <div className="par">
-            <Medida label={t.bedWidth} value={s.bedWidth} {...LIMITS.bedWidth} step={1} unit="mm" onChange={(bedWidth) => set({ bedWidth })} />
-            <Medida label={t.bedDepth} value={s.bedDepth} {...LIMITS.bedDepth} step={1} unit="mm" onChange={(bedDepth) => set({ bedDepth })} />
-          </div>
-          <Medida label={t.bedMargin} value={s.bedMargin} {...LIMITS.bedMargin} step={0.5} unit="mm" onChange={(bedMargin) => set({ bedMargin })} />
-          <p className="ayuda">{t.bedMarginHint}</p>
-          <Casilla label={t.allowTurn} checked={s.allowTurn} onChange={(allowTurn) => set({ allowTurn })} />
-          {bare ? <p className="ayuda">{t.bareWhole}</p> : (
-            <>
-          <div className="par" role="group" aria-label={t.cutMode}>
-            {(['grid', 'manual'] as const).map((m) => (
-              <button key={m} type="button" aria-pressed={s.cutMode === m} onClick={() => setMode(m)}>{t.cutModes[m]}</button>
-            ))}
-          </div>
-          <p className="ayuda">{manual ? t.manualHint : t.gridHint}</p>
-          {manual && (
-            <>
-              {cutRows('x')}
-              {cutRows('y')}
-              <button type="button" onClick={() => { remember(); set(gridCuts(size, s)) }}>{t.resetCuts}</button>
-            </>
-          )}
-            </>
-          )}
-          {divided && (
-            <>
-              <Casilla label={t.pins} checked={s.pins} onChange={(pins) => set({ pins })} hint={t.pinsHint} />
-              {s.pins && <Medida label={t.clearance} value={s.pinClearance} {...LIMITS.pinClearance} step={0.05} unit="mm" onChange={(pinClearance) => set({ pinClearance })} />}
-              {division.pins.length > 0 && <p className="ayuda">{t.pinsNeeded(division.pins.length, pinLength(division.depth), pinHole(s))}</p>}
-              <Casilla label={t.labels} checked={s.labels} onChange={(labels) => set({ labels })} hint={t.labelsHint} />
-            </>
-          )}
-        </Grupo>
-        <Grupo id="image" active={section} title={t.image}>
-          <Deslizador label={t.threshold} value={s.threshold} {...LIMITS.threshold} step={1} hint={t.thresholdHint} onChange={(threshold) => set({ threshold })} />
-          <Deslizador label={t.brightness} value={s.brightness} {...LIMITS.brightness} step={1} onChange={(brightness) => set({ brightness })} />
-          <Deslizador label={t.contrast} value={s.contrast} {...LIMITS.contrast} step={1} onChange={(contrast) => set({ contrast })} />
-          <Deslizador label={t.blur} value={s.blur} {...LIMITS.blur} step={0.1} unit="px" onChange={(blur) => set({ blur })} />
-          <Deslizador label={t.tolerance} value={s.tolerance} {...LIMITS.tolerance} step={0.05} ends={t.toleranceEnds} onChange={(tolerance) => set({ tolerance })} />
-          <Deslizador label={t.minArea} value={s.minArea} {...LIMITS.minArea} step={0.1} unit="mm²" onChange={(minArea) => set({ minArea })} />
-          <Casilla label={t.invert} checked={s.invert} onChange={(invert) => set({ invert })} />
-        </Grupo>
-        <Grupo id="frame" active={section} title={t.frame}>
-          <div className="par">
-            <button type="button" onClick={() => turn(-90)}>{t.left}</button>
-            <button type="button" onClick={() => turn(90)}>{t.right}</button>
-          </div>
-          <Deslizador label={t.angle} value={s.rotation - quarter} min={-44} max={44} step={0.5} unit="°" onChange={(a) => set({ rotation: quarter + a })} />
-          <div className="cuatro">
-            {t.crop.map((label, i) => (
-              <Medida key={label} label={label} value={cuts[i] * 100} min={0} max={95} step={0.1} unit="%" onChange={setCut(i)} />
-            ))}
-          </div>
-          <p className="ayuda">{t.cropHint}</p>
-          {cropped && <button type="button" onClick={() => set({ crop: FULL })}>{t.noCrop}</button>}
-        </Grupo>
-        <Grupo id="detail" active={section} title={t.detail}>
-          <Medida label={t.minWidth} value={s.minWidth} {...LIMITS.minWidth} step={0.05} unit="mm" onChange={(minWidth) => set({ minWidth })} />
-          <p className="ayuda">{t.minWidthHint}</p>
-        </Grupo>
-        <Grupo id="download" active={section} title={t.download}>
-          {FORMATS.map((f) => (
-            <Casilla
-              key={f} label={t.formatNames[f]} hint={t.formatHints[f]} checked={formats.includes(f)}
-              onChange={(on) => setFormats(FORMATS.filter((x) => (x === f ? on : formats.includes(x))))}
-            />
-          ))}
-          {formats.includes('step') && (heaviest > HEAVY_STEP || (fresh && result.joints.length > MANY_JOINTS)) && <p className="nota">{t.heavyStep(heaviest * STEP_MB)}</p>}
-          <button type="button" className="principal" disabled={!ready || !formats.length} onClick={() => void download('all')}>
-            {t.downloadAll(divided || formats.length > 1)}
-          </button>
-          {divided && (
-            <>
-              <p className="ayuda">{t.zipHint}</p>
-              <button type="button" disabled={!ready} onClick={() => void download('plan')}>{t.planOnly}</button>
-              <details>
-                <summary>{t.loose}</summary>
-                <ul className="sueltas">
-                  {pieces.map(({ code }) => (
-                    <li key={code}>
-                      <strong>{code}</strong>
-                      {FORMATS.map((f) => (
-                        <button key={f} type="button" disabled={!ready} aria-label={t.looseFile(code, t.formatNames[f])} onClick={() => void download({ code }, [f])}>{t.formatNames[f]}</button>
-                      ))}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            </>
-          )}
-          <p role="status" className="ayuda">{progress ? t.making(progress.done, progress.total) : ''}</p>
-        </Grupo>
-        <Grupo id="project" active={section} title={t.project}>
-          <p className="ayuda">{t.projectHint}</p>
-          <button type="button" onClick={() => void saveProject()}>{t.save}</button>
-          <button type="button" onClick={() => { remember(); set({ ...DEFAULTS, bedWidth: s.bedWidth, bedDepth: s.bedDepth, bedMargin: s.bedMargin }) }}>{t.reset}</button>
-        </Grupo>
-      </aside>
+        </Emergente>
+      </footer>
+
+      <Ventana open={exporting} title={t.export} close={t.close} onClose={() => setExporting(false)}>
+        {errorBox}
+        {grave && <p className="nota">{grave.text}</p>}
+        {FORMATS.map((f) => (
+          <Casilla
+            key={f} label={t.formatNames[f]} hint={t.formatHints[f]} checked={formats.includes(f)}
+            onChange={(on) => setFormats(FORMATS.filter((x) => (x === f ? on : formats.includes(x))))}
+          />
+        ))}
+        {formats.includes('step') && (heaviest > HEAVY_STEP || (fresh && result.joints.length > MANY_JOINTS)) && <p className="nota">{t.heavyStep(heaviest * STEP_MB)}</p>}
+        <button type="button" className="principal" disabled={!ready || !formats.length} onClick={() => void download('all')}>
+          {t.downloadAll(divided || formats.length > 1)}
+        </button>
+        {divided && (
+          <>
+            <p className="ayuda">{t.zipHint}</p>
+            <button type="button" disabled={!ready} onClick={() => void download('plan')}>{t.planOnly}</button>
+            <details>
+              <summary>{t.loose}</summary>
+              <ul className="sueltas">
+                {pieces.map(({ code }) => (
+                  <li key={code}>
+                    <strong>{code}</strong>
+                    {FORMATS.map((f) => (
+                      <button key={f} type="button" disabled={!ready} aria-label={t.looseFile(code, t.formatNames[f])} onClick={() => void download({ code }, [f])}>{t.formatNames[f]}</button>
+                    ))}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          </>
+        )}
+        <p role="status" className="ayuda">{progress ? t.making(progress.done, progress.total) : ''}</p>
+      </Ventana>
     </div>
   )
 }

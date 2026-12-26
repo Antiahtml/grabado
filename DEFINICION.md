@@ -80,6 +80,7 @@ Aplicación web que convierte imágenes en matrices de estampación en relieve p
 
 - **Carácter:** mezcla de scrapbooking, fanzine de los ochenta y sketchbook.
 - **Estilo elegido:** «Mesa de corte». Papeles rasgados y pegados sobre una base de corte verde, rótulos a máquina, avisos escritos a mano y título con letras recortadas.
+  - Desde el 26 de diciembre de 2026, este estilo queda en la portada y el logotipo. La zona de trabajo es oscura y neutra (apartado 19).
 - **Organización:** una sola pantalla con controles y vista previa.
 - Idiomas: castellano, catalán, gallego, euskera y aranés. Convendría una revisión por hablantes nativos.
 - Nombre provisional: «Grabado».
@@ -194,3 +195,40 @@ Dos casillas independientes, solo para «Sin base». Vienen desactivadas.
 - **Con las automáticas:** si una unión a mano ya une dos trozos, la aplicación no añade otra entre ellos.
 - **Avisos:** marca en rojo las que no tocan ninguna línea, que no se imprimen.
 - **Pendiente de probar:** cuánto refuerzan de verdad, imprimiendo.
+
+## 19. Programa de trabajo (26 de diciembre de 2026)
+
+La aplicación pasa de una página con una columna larga de controles a un espacio de trabajo como el de Photopea, Photoshop web, Figma o xTool Creative Space. Se hace en cuatro fases, y cada una se aprueba antes de seguir.
+
+1. **Estructura (hecha y aprobada):**
+   - Una sola cabecera con los menús Archivo, Edición, Ver e Idioma, «Deshacer» y «Exportar».
+   - Herramientas a la izquierda: tamaño, giro y recorte, cortar en piezas y unión a mano. Al elegir una, el panel muestra sus opciones.
+   - Panel fijo a la derecha con tres pestañas: Imagen, Matriz y Piezas.
+   - Vistas Matriz (antes Despiece), Estampa y 3D sobre el dibujo. El recorte se abre con su herramienta.
+   - Los avisos se cuentan en la barra inferior y se abren desde ahí. Si no hay nada que imprimir, el aviso sale también sobre el dibujo.
+   - La descarga está en la ventana «Exportar».
+2. **Manejo (hecho y aprobado):**
+   - **Zoom:** del 25 al 2000 %. El 100 % es el dibujo encajado en la ventana, no su tamaño real. Con la herramienta Zoom, pellizcando, con ⌘ o Ctrl y la rueda, o con los botones de abajo. Cada vista plana recuerda el suyo.
+   - **Mover el lienzo:** con la herramienta Mano, la rueda, dos dedos, el botón central o arrastrando con la barra espaciadora pulsada.
+   - **Deshacer y rehacer:** todos los ajustes, hasta 100 pasos. Un arrastre entero o un número escrito seguido cuentan como un paso. Al abrir otra imagen se empieza de cero.
+   - **Atajos:** ⌘ o Ctrl con O (abrir), S (guardar), E (exportar) y Z (deshacer); rehacer con ⇧⌘Z o Ctrl+Y. Herramientas con V, C, K, U, H y Z. Zoom con +, − y 0, sin ⌘ para no quitarle el suyo al navegador. Se ven en los menús y al pasar por cada herramienta.
+   - Con dibujos muy detallados, al navegar se estira lo ya pintado y se repinta al parar.
+3. **Capas (hecha y aprobada):**
+   - Panel plegable al pie de los ajustes, y también en el menú Ver: avisos, cortes y piezas, relieve, original y cama. Al empezar están todas a la vista menos el original.
+   - En Matriz están las cinco; en Estampa, avisos, relieve y original; en Recorte y 3D, ninguna.
+   - **Original** con el relieve encima: en verde, lo que debía entintar y no ha quedado en relieve. Sin el relieve, la imagen tal cual.
+   - **Avisos:** los trazos finos (rojo), los blancos finos (azul) y los trozos sueltos (naranja) se ven ahora también en Matriz. Sustituye a la casilla «Señalar detalles finos».
+   - Al elegir la herramienta de cortar, los cortes vuelven a mostrarse. Ocultar capas solo cambia lo que se ve: no afecta a los archivos, ni se guarda en el proyecto, ni cuenta para deshacer.
+   - En ventanas bajas empieza plegado. En tableta vertical va al lado de los ajustes. En móvil es un icono junto a las pestañas y, abierto, ocupa su sitio hasta que se elige una pestaña o una herramienta.
+4. **Remate (hecho y publicado):**
+   - **Móvil:** más sitio para los ajustes, y cabe desde 320 px de ancho, en vertical y tumbado. Sin los botones + y − de abajo: se acerca pellizcando, con la herramienta Zoom o desde el menú Ver.
+   - **Táctil:** botones más grandes, ayudas que hablan de dedos y no de ratón, y menús sin atajos de teclado. Se respetan la muesca y los bordes redondeados.
+   - **Idiomas:** repaso de los textos nuevos. En euskera, los avisos se llaman «oharrak» en todas partes.
+   - **README:** captura nueva, manejo y tabla de atajos.
+
+- El cálculo de la matriz, los archivos descargados y los proyectos guardados no cambian.
+- **Comprobado en la fase 1:** 83 pruebas automáticas, compilación, los cinco idiomas sin textos cortados en ordenador y móvil simulados, menús con el teclado, y exportación y guardado con los archivos interceptados. En ordenador, a partir de 1280 × 720, el panel se ve entero sin desplazarse.
+- **Comprobado en la fase 2:** 94 pruebas automáticas (11 nuevas), ratón y teclado en Chromium, 60 imágenes por segundo con el dibujo denso, y los cinco idiomas sin textos cortados. El pellizco solo se ha probado simulado.
+- **Comprobado en la fase 3:** 100 pruebas automáticas (6 nuevas), el original alineado con el relieve también girado, recortado y sin espejo, 60 imágenes por segundo con todas las capas y el dibujo denso, y los cinco idiomas en cuatro tamaños de pantalla.
+- **Comprobado en la fase 4:** 100 pruebas automáticas y los cinco idiomas en 320 × 568, 390 × 664, 740 × 340, 768 × 1024 y 1024 × 768, con menús, ajustes, exportación y avisos. Los gestos con uno y dos dedos solo se han probado simulados.
+- **Pendiente de probar:** Safari, Firefox, y móvil y tableta reales. Los textos nuevos tampoco los han revisado hablantes nativos.

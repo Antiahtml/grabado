@@ -4,7 +4,7 @@ Aplicación web que convierte un dibujo en una matriz de estampación en relieve
 
 **Úsala aquí: [antiahtml.github.io/grabado](https://antiahtml.github.io/grabado/)**
 
-![Un dibujo dividido en seis piezas, con los cortes y los pasadores](docs/captura.jpg)
+![Zona de trabajo oscura con un dibujo dividido en seis piezas, las herramientas a la izquierda y los ajustes y las capas a la derecha](docs/captura.jpg)
 
 ## Qué hace
 
@@ -14,8 +14,23 @@ Aplicación web que convierte un dibujo en una matriz de estampación en relieve
 - Permite elegir la base: completa, recortada alrededor del dibujo o sin base, solo con las líneas. Sin base, puede unir los trozos sueltos por detrás, reforzar zonas con uniones dibujadas a mano y preparar la impresión boca abajo.
 - Divide las matrices grandes en piezas que caben en la impresora, con pasadores de filamento de 1,75 mm y un código en el reverso.
 - Descarga STEP, STL y DXF, y un plano de montaje en PDF.
+- Se maneja como un programa de dibujo: herramientas a un lado, zoom, capas que se muestran u ocultan, y deshacer y rehacer en todos los ajustes.
 - Guarda el proyecto en un archivo para continuar otro día.
 - Está en castellano, catalán, gallego, euskera y aranés.
+- Se adapta a ordenador, tableta y móvil.
+
+## Atajos de teclado
+
+En Windows y Linux, usa Ctrl en lugar de ⌘.
+
+| Acción | Tecla |
+|---|---|
+| Abrir, guardar, exportar | ⌘O, ⌘S, ⌘E |
+| Deshacer, rehacer | ⌘Z, ⇧⌘Z (Ctrl+Y en Windows y Linux) |
+| Tamaño, recorte, cortar, unión | V, C, K, U |
+| Mano, zoom | H, Z |
+| Acercar, alejar, encajar en la ventana | +, −, 0 |
+| Mover el dibujo con cualquier herramienta | Barra espaciadora y arrastrar |
 
 ## Usarla en tu ordenador
 

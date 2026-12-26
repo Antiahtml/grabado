@@ -127,6 +127,15 @@ export function placement(source: Size, s: Settings) {
   }
 }
 
+/** Transformación que coloca la imagen original sobre su matriz de `width` píxeles de ancho, vista desde arriba a la izquierda. */
+export function overPlate(source: Size, s: Settings, width: number, mirrored: boolean): [number, number, number, number, number, number] {
+  const rotated = rotatedSize(source, s.rotation), area = cropPixels(rotated, s.crop), k = width / area.width
+  const a = (s.rotation * Math.PI) / 180, cos = Math.cos(a) * k, sin = Math.sin(a) * k
+  const cx = (rotated.width / 2 - area.x) * k, cy = (rotated.height / 2 - area.y) * k
+  const x = cx - (source.width * cos - source.height * sin) / 2, y = cy - (source.width * sin + source.height * cos) / 2
+  return mirrored ? [-cos, sin, sin, cos, width - x, y] : [cos, sin, -sin, cos, x, y]
+}
+
 /** Dibuja la imagen girada sobre blanco, desplazada para mostrar solo el recorte. */
 export function drawRotated(
   ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, bitmap: ImageBitmap,
