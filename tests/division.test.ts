@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { findCrossings } from '../src/core/check.ts'
 import { clipLoops } from '../src/core/clip.ts'
-import { addCut, cutPieces, divide, gridCount, moveCut, placeCut, rowName, spotForCut, type Piece } from '../src/core/division.ts'
+import { addCut, bedScale, cutPieces, divide, gridCount, moveCut, placeCut, rowName, spotForCut, type Piece } from '../src/core/division.ts'
 import { toStep } from '../src/core/export-step.ts'
 import { toTriangles } from '../src/core/export-stl.ts'
 import { flatten, signedArea, type Loop } from '../src/core/geometry.ts'
@@ -100,6 +100,15 @@ describe('reparto', () => {
     expect(spotForCut([], 300, 300)).toBe(280)
     expect(spotForCut([0.1], 10, 300)).toBeUndefined()
     expect(placeCut([0.1], 10, 300)).toEqual([0.1])
+  })
+
+  it('calcula el tamaño que llena la cama sin dividir la matriz', () => {
+    const size = { width: 400, height: 200 }, s = with_({ bedWidth: 210, bedDepth: 410, bedMargin: 5 })
+    const k = bedScale(size, s)
+    expect(k).toBe(1)
+    expect(bedScale(size, { ...s, allowTurn: false })).toBe(0.5)
+    expect(divide(size, s).pieces).toHaveLength(1)
+    expect(divide({ width: 404, height: 202 }, s).pieces.length).toBeGreaterThan(1)
   })
 
   it('no pone pasadores si la base no da para ellos', () => {

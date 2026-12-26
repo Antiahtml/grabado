@@ -47,6 +47,13 @@ export const pinLength = (depth: number) => Math.floor(2 * depth - 1)
 
 const usable = (s: Settings) => ({ width: s.bedWidth - 2 * s.bedMargin, depth: s.bedDepth - 2 * s.bedMargin })
 
+/** Cuánto se puede ampliar la matriz para que ocupe toda la zona útil sin dividirse. */
+export function bedScale(size: Size, s: Settings): number {
+  const bed = usable(s)
+  const scale = (w: number, h: number) => Math.min(bed.width / w, bed.depth / h)
+  return Math.max(scale(size.width, size.height), s.allowTurn ? scale(size.height, size.width) : 0)
+}
+
 /** Menor cuadrícula regular cuyas piezas caben en la cama. */
 export function gridCount(size: Size, s: Settings): { cols: number; rows: number } {
   const bed = usable(s)

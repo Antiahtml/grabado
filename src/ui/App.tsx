@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState, type DragEvent } from 'react'
-import { addCut, divide, gridCuts, moveCut, pinHole, placeCut, pinLength, thinForPins } from '../core/division.ts'
+import { addCut, bedScale, divide, gridCuts, moveCut, pinHole, placeCut, pinLength, thinForPins } from '../core/division.ts'
 import { PRINTERS } from '../core/printers.ts'
 import { HEAVY_STEP, slug, FORMATS, type Format } from '../core/files.ts'
 import { packProject, PROJECT_EXTENSION, ProjectError, unpackProject } from '../core/project.ts'
@@ -9,14 +9,14 @@ import { decode } from './decode.ts'
 import { cambiarIdioma, idiomaInicial, t, type Idioma } from './textos/index.ts'
 import type { Job } from '../worker.ts'
 import { useMatriz } from './useMatriz.ts'
-import { VistaDespiece, type Axis } from './VistaDespiece.tsx'
+import { VistaDespiece, type Axis, type Tool } from './VistaDespiece.tsx'
 import { VistaEstampa } from './VistaEstampa.tsx'
 import { VistaMatriz } from './VistaMatriz.tsx'
 import { VistaRecorte } from './VistaRecorte.tsx'
 
 type View = keyof typeof t.views
 const SECTIONS = ['notices', 'plate', 'division', 'image', 'frame', 'detail', 'download', 'project'] as const
-type Cuts = Pick<Settings, 'cutsX' | 'cutsY'>
+type Step = Pick<Settings, 'cutMode' | 'cutsX' | 'cutsY' | 'longSide'>
 type Section = (typeof SECTIONS)[number]
 /** Por encima de este tamaño de píxel, la falta de resolución empieza a notarse en la estampa. */
 const COARSE_PIXEL = 0.25
@@ -35,10 +35,10 @@ export function App() {
     return first
   })
   const [section, setSection] = useState<Section>('plate')
-  const [tool, setTool] = useState<Axis>('x')
-  /** Cortes anteriores, para deshacer. */
-  const [past, setPast] = useState<Cuts[]>([])
-  const [view, setView] = useState<View>('plate')
+  const [tool, setTool] = useState<Tool>('size')
+  /** Tamaños y cortes anteriores, para deshacer. */
+  const [past, setPast] = useState<Step[]>([])
+  const [view, setView] = useState<View>('pieces')
   const [marks, setMarks] = useState(true)
   const [apart, setApart] = useState(false)
   const [opening, setOpening] = useState(false)
@@ -63,11 +63,15 @@ export function App() {
         setBitmap(next)
         setSource(image)
         setSettings(project.settings)
+        setPast([])
+        setTool('size')
         setFormats(project.formats)
         return
       }
       const next = await decode(file)
       if (turn !== latest.current) return
+      setPast([])
+      setTool('size')
       setBitmap(next)
       setSource(file)
       // El recorte, el giro y los cortes son de la imagen anterior; las medidas y los ajustes se conservan.
@@ -172,11 +176,12 @@ export function App() {
   const side = { x: size.width, y: size.height }
   const setCuts = (axis: Axis, cuts: number[]) => set(axis === 'x' ? { cutsX: cuts } : { cutsY: cuts })
   const move = (axis: Axis, i: number, mm: number) => setCuts(axis, moveCut(axis === 'x' ? s.cutsX : s.cutsY, i, mm, side[axis]))
-  const remember = () => setPast((p) => [...p.slice(-49), { cutsX: s.cutsX, cutsY: s.cutsY }])
-  const same = (a: Cuts) => a.cutsX.join() === s.cutsX.join() && a.cutsY.join() === s.cutsY.join()
+  const remember = () => setPast((p) => [...p.slice(-49), { cutMode: s.cutMode, cutsX: s.cutsX, cutsY: s.cutsY, longSide: s.longSide }])
+  const same = (a: Step) => a.cutMode === s.cutMode && a.longSide === s.longSide && a.cutsX.join() === s.cutsX.join() && a.cutsY.join() === s.cutsY.join()
   const undoable = past.findLastIndex((p) => !same(p))
-  const undoCut = () => {
+  const undo = () => {
     set(past[undoable])
+    if (past[undoable].cutMode === 'grid') setTool('size')
     setPast(past.slice(0, undoable))
   }
   const removeCut = (axis: Axis, i: number) => {
@@ -185,17 +190,17 @@ export function App() {
   }
   /** Con el ratón, el corte se coloca en la vista. Con el teclado, se añade en medio de la franja más ancha. */
   const chooseTool = (axis: Axis, keyboard: boolean) => {
-    setTool(axis)
-    setMode('manual')
+    setMode('manual', axis)
     const added = keyboard && addCut(axis === 'x' ? s.cutsX : s.cutsY, side[axis])
     if (added) {
       remember()
       setCuts(axis, added)
     }
   }
-  const setMode = (cutMode: Settings['cutMode']) => {
-    // Los cortes a mano parten de la cuadrícula, salvo que ya hubiera alguno.
+  const setMode = (cutMode: Settings['cutMode'], axis: Axis = 'x') => {
+    if (cutMode !== s.cutMode) remember()
     set({ cutMode })
+    setTool(cutMode === 'manual' ? axis : 'size')
     if (cutMode === 'manual') setView('pieces')
   }
   /** Los horizontales se numeran y se miden desde arriba, como los códigos. */
@@ -265,7 +270,12 @@ export function App() {
           {view === 'pieces' && result && (
             <VistaDespiece
               result={result} size={size} division={division} onMove={manual ? move : undefined}
-              onGrab={remember} onRemove={removeCut} tool={manual ? tool : undefined}
+              onGrab={remember} onRemove={removeCut} tool={manual || tool === 'size' ? tool : undefined}
+              bed={{ width: s.bedWidth, height: s.bedDepth }} bedScale={bedScale(size, s)}
+              onScale={(factor) => {
+                const long = s.longSide * factor
+                setSide(size.width >= size.height ? 'width' : 'height')(Math.abs(factor - bedScale(size, s)) < 1e-9 ? long : Math.round(long))
+              }}
               onPlace={(axis, mm) => {
                 remember()
                 setCuts(axis, placeCut(axis === 'x' ? s.cutsX : s.cutsY, mm, side[axis]))
@@ -275,14 +285,15 @@ export function App() {
           {view === 'plate' && result && <VistaMatriz result={result} apart={apart} />}
         </div>
         {view === 'pieces' && (
-          <div className="camaras" role="group" aria-label={t.cutMode}>
+          <div className="camaras" role="group" aria-label={t.viewsTools}>
+            <button type="button" aria-pressed={tool === 'size'} onClick={() => setTool('size')}>{t.toolSize}</button>
             {(['x', 'y'] as const).map((axis) => (
               <button key={axis} type="button" aria-pressed={manual && tool === axis} onClick={(e) => chooseTool(axis, !e.detail)}>
                 {axis === 'x' ? t.addX : t.addY}
               </button>
             ))}
-            {manual && <button type="button" disabled={undoable < 0} onClick={undoCut}>{t.undo}</button>}
-            {manual && <span className="ayuda">{t.cutHint}</span>}
+            <button type="button" disabled={undoable < 0} onClick={undo}>{t.undo}</button>
+            {tool === 'size' ? <span className="ayuda">{t.sizeHint}</span> : manual && <span className="ayuda">{t.cutHint}</span>}
           </div>
         )}
         <div className="pie">

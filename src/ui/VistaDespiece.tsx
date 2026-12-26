@@ -6,6 +6,11 @@ import { t } from './textos/index.ts'
 import { fit, inkPath, useBox } from './useCanvas.ts'
 
 export type Axis = 'x' | 'y'
+export type Tool = Axis | 'size'
+/** Esquinas: derecha e izquierda, abajo y arriba. */
+const CORNERS = [[0, 0], [1, 0], [0, 1], [1, 1]] as const
+/** Distancia, en píxeles, a la que el tamaño se ajusta solo a la cama. */
+const SNAP = 8
 interface Props {
   result: Result
   size: Size
@@ -15,20 +20,33 @@ interface Props {
   /** Antes de mover un corte, para poder deshacerlo. */
   onGrab: () => void
   onRemove: (axis: Axis, index: number) => void
-  /** Sentido del corte nuevo que sigue al puntero; sin él no se pueden añadir. */
-  tool?: Axis
+  /** Sentido del corte nuevo que sigue al puntero, o tiradores para cambiar el tamaño. */
+  tool?: Tool
+  bed: Size
+  /** Ampliación con la que la matriz ocupa la cama justa, sin dividirse. */
+  bedScale: number
+  /** Multiplica el tamaño actual, manteniendo la proporción. */
+  onScale: (factor: number) => void
   onPlace: (axis: Axis, mm: number) => void
 }
 
 /** Matriz vista por la cara que entinta, con los cortes, los códigos y los pasadores. */
-export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove, tool, onPlace }: Props) {
+export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove, tool: chosen, bed, bedScale, onScale, onPlace }: Props) {
   const [ref, box] = useBox<HTMLDivElement>()
   const canvas = useRef<HTMLCanvasElement>(null)
   const svg = useRef<SVGSVGElement>(null)
   const grip = useRef(0)
   const pressed = useRef(false)
   const [ghost, setGhost] = useState<number>()
-  const k = fit(size.width, size.height, box)
+  const tool = chosen === 'size' ? undefined : chosen
+  const resizing = chosen === 'size'
+  /** Al arrastrar una esquina: escala de la vista, y medida y distancia al centro iniciales. */
+  const [drag, setDrag] = useState<{ k: number; width: number; reach: number; cx: number; cy: number; ux: number; uy: number }>()
+  const turned = division.pieces.every((p) => p.turned)
+  const bw = turned ? bed.height : bed.width, bh = turned ? bed.width : bed.height
+  // Caben siempre la matriz y la cama. Durante el arrastre la vista se aleja si hace falta, pero no se acerca.
+  const room = fit(Math.max(size.width, bw), Math.max(size.height, bh), box)
+  const k = drag ? Math.min(drag.k, room) : room
   const w = size.width * k, h = size.height * k
   const ink = useMemo(() => inkPath(result.loops), [result.loops])
   const plateWidth = result.size.width
@@ -85,13 +103,38 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
     },
     onPointerLeave: () => { if (!pressed.current) setGhost(undefined) },
   }
+  const grab = (x: number, y: number) => (e: PointerEvent) => {
+    if (e.button) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    onGrab()
+    const r = svg.current!.getBoundingClientRect(), long = Math.hypot(w, h)
+    const cx = r.x + r.width / 2, cy = r.y + r.height / 2, ux = ((x ? 1 : -1) * w) / long, uy = ((y ? 1 : -1) * h) / long
+    setDrag({ k, width: size.width, cx, cy, ux, uy, reach: (e.clientX - cx) * ux + (e.clientY - cy) * uy })
+  }
+  const stretch = (e: PointerEvent) => {
+    if (!drag) return
+    const reach = (e.clientX - drag.cx) * drag.ux + (e.clientY - drag.cy) * drag.uy
+    const width = Math.max(0.01, (drag.width * reach) / drag.reach), whole = size.width * bedScale
+    onScale(Math.abs(width - whole) * k < SNAP ? bedScale : width / size.width)
+  }
+  const release = () => setDrag(undefined)
+  const nudge = (e: KeyboardEvent) => {
+    const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]
+    if (!d) return
+    e.preventDefault()
+    onGrab()
+    onScale((size.width + d * (e.shiftKey ? 10 : 1)) / size.width)
+  }
+
   const guide = tool && ghost !== undefined && (tool === 'x'
     ? { line: { x1: ghost * k, x2: ghost * k, y1: 0, y2: h }, x: ghost * k + (ghost * k > w / 2 ? -8 : 8), y: h - 12, end: ghost * k > w / 2, from: ghost }
     : { line: { x1: 0, x2: w, y1: h - ghost * k, y2: h - ghost * k }, x: w - 8, y: h - ghost * k + (h - ghost * k < 30 ? 20 : -8), end: true, from: size.height - ghost })
 
   return (
     <div className="lienzo" ref={ref}>
-      <div className="hoja" style={{ width: w, height: h }}>
+      <div className="cama" style={{ width: bw * k, height: bh * k }} />
+      <div className={resizing ? 'hoja ajustando' : 'hoja'} style={{ width: w, height: h }}>
         <canvas ref={canvas} aria-hidden="true" />
         <svg ref={svg} className={tool ? 'despiece cortando' : 'despiece'} {...placing} width={w} height={h} role="group" aria-label={t.piecesAlt(division.pieces.length)}>
           {division.pieces.map((p) => {
@@ -156,6 +199,20 @@ export function VistaDespiece({ result, size, division, onMove, onGrab, onRemove
             </g>
           )}
         </svg>
+        {resizing && CORNERS.map(([x, y], i) => (
+          <span
+            key={i} className="esquina tirador" style={{ left: `${x * 100}%`, top: `${y * 100}%`, cursor: x === y ? 'nwse-resize' : 'nesw-resize' }}
+            onPointerDown={grab(x, y)} onPointerMove={stretch} onPointerUp={release} onPointerCancel={release}
+            {...(i === 3 ? {
+              tabIndex: 0, role: 'slider', 'aria-label': t.toolSize, 'aria-valuenow': Math.round(size.width),
+              'aria-valuetext': t.pieceSize(size.width, size.height), onKeyDown: nudge,
+            } : { 'aria-hidden': true })}
+          />
+        ))}
+        {drag && <span className="etiqueta viva">{t.pieceSize(size.width, size.height)}</span>}
+      </div>
+      <div className="cama-borde" style={{ width: bw * k, height: bh * k }}>
+        <span className="etiqueta">{t.bedSize(bed.width, bed.height)}</span>
       </div>
     </div>
   )
