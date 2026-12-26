@@ -1,4 +1,5 @@
-import { contains, flatten, sub, unit, type Point } from './geometry.ts'
+import { contains, flatten, sub, unit, type Point, type Segment } from './geometry.ts'
+import type { Fused } from './joints.ts'
 import { curve, edgeWalls, type Plate, type Region } from './plate.ts'
 
 type Ring = { edge: string; forward: boolean }[]
@@ -11,8 +12,11 @@ export function toStep(plate: Plate, name = 'matriz'): string {
     const s = String(+v.toFixed(6))
     return s.includes('.') ? s : s + '.'
   }
-  const point = (p: Point, z: number) => ent(`CARTESIAN_POINT('',(${num(p[0])},${num(p[1])},${num(z)}))`)
-  const dir = (x: number, y: number, z: number) => ent(`DIRECTION('',(${num(x)},${num(y)},${num(z)}))`)
+  // Boca abajo es un giro de media vuelta: afecta por igual a puntos y direcciones.
+  const turn = plate.faceDown, total = plate.base + plate.relief
+  const triple = (type: string, x: number, y: number, z: number) => ent(`${type}('',(${num(x)},${num(y)},${num(z)}))`)
+  const point = ([x, y]: Point, z: number) => triple('CARTESIAN_POINT', turn ? plate.width - x : x, y, turn ? total - z : z)
+  const dir = (x: number, y: number, z: number) => triple('DIRECTION', turn ? -x : x, y, turn ? -z : z)
   const vertex = (p: Point, z: number) => ent(`VERTEX_POINT('',${point(p, z)})`)
   const up = dir(0, 0, 1), down = dir(0, 0, -1), xAxis = dir(1, 0, 0)
   const upVector = ent(`VECTOR('',${up},1.)`)
@@ -84,7 +88,57 @@ export function toStep(plate: Plate, name = 'matriz'): string {
     return reversed(mouth.arcs.map((edge) => ({ edge, forward: true })))
   })
   const { shapes = [], depth = 0 } = plate.engraving ?? {}
-  const solids = plate.bodies.map(({ ground, raised, floor }) => {
+  const solid = () => ent(`MANIFOLD_SOLID_BREP('${name}',${ent(`CLOSED_SHELL('',(${faces.join(',')}))`)})`)
+
+  /** Sólidos con uniones: una misma vertical puede tocar paredes de distinta altura y se parte. */
+  const fusedSolids = ({ pieces, bodies }: Fused) => bodies.map(({ walls: sides, caps }) => {
+    faces = []
+    const id = (q: Point) => `${q[0]},${q[1]}`
+    const heights = new Map<string, Set<number>>()
+    for (const { piece, z0, z1 } of sides) for (const q of [pieces[piece].p[0], pieces[piece].p[3]]) {
+      const set = heights.get(id(q)) ?? new Set()
+      heights.set(id(q), set.add(z0).add(z1))
+    }
+    const made = new Map<string, string>()
+    const once = (k: string, make: () => string) => {
+      let e = made.get(k)
+      if (!e) made.set(k, (e = make()))
+      return e
+    }
+    const corner = (q: Point, z: number) => once(`v${id(q)},${z}`, () => vertex(q, z))
+    const post = (q: Point, z0: number, z1: number): Ring => {
+      const levels = [...heights.get(id(q))!].filter((z) => z >= z0 && z <= z1).sort((a, b) => a - b)
+      return levels.slice(1).map((z, i) => ({
+        edge: once(`p${id(q)},${z}`, () => ent(`EDGE_CURVE('',${corner(q, levels[i])},${corner(q, z)},${ent(`LINE('',${point(q, levels[i])},${upVector})`)},.T.)`)),
+        forward: true,
+      }))
+    }
+    const across = ({ line, p }: Segment) => {
+      const [x, y] = unit(sub(p[3], p[0]))
+      return line ? [x, y] : undefined
+    }
+    const curves = (piece: number, z: number) => once(`c${piece},${z}`, () => {
+      const s = pieces[piece], d = across(s)
+      return d ? ent(`LINE('',${point(s.p[0], z)},${ent(`VECTOR('',${dir(d[0], d[1], 0)},1.)`)})`)
+        : ent(`B_SPLINE_CURVE_WITH_KNOTS('',3,(${s.p.map((q) => point(q, z)).join(',')}),.UNSPECIFIED.,.F.,.F.,(4,4),(0.,1.),.UNSPECIFIED.)`)
+    })
+    const rim = (piece: number, z: number) => once(`e${piece},${z}`, () =>
+      ent(`EDGE_CURVE('',${corner(pieces[piece].p[0], z)},${corner(pieces[piece].p[3], z)},${curves(piece, z)},.T.)`))
+    for (const { piece, z0, z1 } of sides) {
+      const s = pieces[piece], d = across(s)
+      const surface = d ? plane(s.p[0], z0, dir(d[1], -d[0], 0), dir(d[0], d[1], 0))
+        : ent(`SURFACE_OF_LINEAR_EXTRUSION('',${curves(piece, z0)},${upVector})`)
+      face(surface, [[
+        { edge: rim(piece, z0), forward: true }, ...post(s.p[3], z0, z1),
+        { edge: rim(piece, z1), forward: false }, ...reversed(post(s.p[0], z0, z1)),
+      ]])
+    }
+    for (const { z, up: upward, rings } of caps) {
+      face(plane([0, 0], z, upward ? up : down, xAxis), rings.map((r) => r.map((e) => ({ edge: rim(e.piece, z), forward: !e.back }))))
+    }
+    return solid()
+  })
+  const solids = plate.fused ? fusedSolids(plate.fused) : plate.bodies.map(({ ground, raised, floor }) => {
     faces = []
     const all = (list: Region[]) => list.flatMap((r) => [r.outer, ...r.inner])
     const sides = new Map(all(ground ? [ground] : []).map((i) => [i, walls(curve(plate, i), 0, base, edgeWalls(plate, curve(plate, i)).map(bores))]))
@@ -102,7 +156,7 @@ export function toStep(plate: Plate, name = 'matriz'): string {
     for (const r of floor) {
       face(plane([0, 0], base, up, xAxis), all([r]).map((i) => (i < 0 ? sides.get(i)!.top : reversed(rings.get(i)!.bottom))))
     }
-    return ent(`MANIFOLD_SOLID_BREP('${name}',${ent(`CLOSED_SHELL('',(${faces.join(',')}))`)})`)
+    return solid()
   })
 
   const mm = ent('(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))')
@@ -110,7 +164,7 @@ export function toStep(plate: Plate, name = 'matriz'): string {
   const sr = ent('(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())')
   const accuracy = ent(`UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-5),${mm},'distance_accuracy_value','')`)
   const context = ent(`(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((${accuracy}))GLOBAL_UNIT_ASSIGNED_CONTEXT((${mm},${rad},${sr}))REPRESENTATION_CONTEXT('',''))`)
-  const origin = ent(`AXIS2_PLACEMENT_3D('',${point([0, 0], 0)},${up},${xAxis})`)
+  const origin = ent(`AXIS2_PLACEMENT_3D('',${triple('CARTESIAN_POINT', 0, 0, 0)},${triple('DIRECTION', 0, 0, 1)},${triple('DIRECTION', 1, 0, 0)})`)
   const shape = ent(`ADVANCED_BREP_SHAPE_REPRESENTATION('${name}',(${[origin, ...solids].join(',')}),${context})`)
   const app = ent(`APPLICATION_CONTEXT('automotive design')`)
   ent(`APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000,${app})`)

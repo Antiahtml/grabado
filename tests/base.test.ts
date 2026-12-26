@@ -3,8 +3,10 @@ import { findCrossings } from '../src/core/check.ts'
 import { cutPieces, divide, looseParts, type Piece } from '../src/core/division.ts'
 import { toDxf } from '../src/core/export-dxf.ts'
 import { toStep } from '../src/core/export-step.ts'
-import { toTriangles } from '../src/core/export-stl.ts'
+import { toStl, toTriangles, turnOver } from '../src/core/export-stl.ts'
 import { contains, flatten, signedArea, type Loop } from '../src/core/geometry.ts'
+import { findJoints } from '../src/core/joints.ts'
+import { buildPlate } from '../src/core/plate.ts'
 import { readSettings } from '../src/core/project.ts'
 import { DEFAULTS, thickness, type Settings } from '../src/core/settings.ts'
 import { silhouette } from '../src/core/silhouette.ts'
@@ -33,7 +35,7 @@ const area = (loops: Loop[]) => loops.reduce((s, l) => s + signedArea(flatten(l,
 
 function sound(pieces: Piece[]) {
   for (const { plate } of pieces) {
-    expect(findCrossings([...plate.loops, ...plate.edges])).toEqual([])
+    expect(findCrossings(plate.fused ? plate.loops : [...plate.loops, ...plate.edges])).toEqual([])
     const edges = new Map<string, number>()
     for (const t of toTriangles(plate)) for (let i = 0; i < 3; i++) {
       const k = `${t[i].map(Math.fround).join()}|${t[(i + 1) % 3].map(Math.fround).join()}`
@@ -43,7 +45,7 @@ function sound(pieces: Piece[]) {
     const step = toStep(plate), uses = new Map<string, string>()
     for (const m of step.matchAll(/ORIENTED_EDGE\('',\*,\*,(#\d+),\.(T|F)\.\)/g)) uses.set(m[1], (uses.get(m[1]) ?? '') + m[2])
     for (const u of uses.values()) expect(['TF', 'FT']).toContain(u)
-    expect(step.match(/MANIFOLD_SOLID_BREP/g)).toHaveLength(plate.bodies.length)
+    expect(step.match(/MANIFOLD_SOLID_BREP/g)).toHaveLength((plate.fused ?? plate).bodies.length)
   }
 }
 
@@ -130,7 +132,51 @@ describe('sin base', () => {
   })
 })
 
+describe('uniones entre trozos sueltos', () => {
+  const s = with_({ baseStyle: 'none', lineHeight: 5, joinLoose: true, joinHeight: 2 })
+  const joints = (ink: Loop[]) => findJoints(buildPlate(ink, { ...size, base: 0, relief: 5 }, []))
+  const parallel = drawing((x, y) => x > 30 && x < 210 && [60, 72, 90, 130, 180].some((c) => Math.abs(y - c) < 2))
+  const rings = drawing((x, y) => [8, 30, 60, 100].some((r) => Math.abs(Math.hypot(x - 120, y - 120) - r) < 3))
+  const cases = { manchas: loose, paralelas: parallel, anillos: rings }
+
+  it.each(Object.keys(cases) as (keyof typeof cases)[])('deja una sola pieza cerrada sin tocar la cara que entinta: %s', (name) => {
+    const ink = cases[name], { loops, gaps } = joints(ink)
+    const before = looseParts(cutPieces(ink, size, s)).length
+    expect(gaps).toHaveLength(before)
+    const [piece] = cutPieces(ink, size, s, loops), { fused } = piece.plate
+    expect(fused?.bodies).toHaveLength(1)
+    expect(looseParts([piece])).toEqual([])
+    sound([piece])
+    const t = toTriangles(piece.plate, 0.005)
+    expect(volume(t) / (area(ink) * 5 + fused!.area * 2)).toBeCloseTo(1, 3)
+    // La superficie a la altura máxima es exactamente la del dibujo.
+    const top = t.filter((q) => q.every((v) => v[2] === 5)).reduce((sum, q) => sum + signedArea(q.map(([x, y]) => [x, y])), 0)
+    expect(top / area(ink)).toBeCloseTo(1, 4)
+  })
+
+  it('no añade nada si todo está unido', () => {
+    const { loops } = joints(flower)
+    expect(loops).toEqual([])
+    expect(cutPieces(flower, size, s, loops)[0].plate.fused).toBeUndefined()
+  })
+
+  it('boca abajo gira la pieza sin reflejarla', () => {
+    for (const joinLoose of [true, false]) {
+      const [piece] = cutPieces(loose, size, { ...s, joinLoose, faceDown: true }, joints(loose).loops)
+      sound([piece])
+      const up = toTriangles(piece.plate), down = turnOver(up, piece.plate)
+      expect(volume(down)).toBeCloseTo(volume(up), 3)
+      expect(up[0].map(([x, y, z]) => [300 - x, y, 5 - z])).toEqual(down[0])
+      expect(toStl(down).length).toBe(84 + 50 * up.length)
+      const z = [...toStep(piece.plate).matchAll(/CARTESIAN_POINT\('',\([^,]+,[^,]+,([^)]+)\)/g)].map((m) => +m[1])
+      expect([Math.min(...z), Math.max(...z)]).toEqual([0, 5])
+      expect(z.includes(3)).toBe(joinLoose)
+    }
+  })
+})
+
 it('el tipo de base se guarda y se lee con el proyecto', () => {
   expect(readSettings({ baseStyle: 'none', lineHeight: 6 })).toMatchObject({ baseStyle: 'none', lineHeight: 6 })
+  expect(readSettings({ joinLoose: true, joinHeight: 3, faceDown: true })).toMatchObject({ joinLoose: true, joinHeight: 3, faceDown: true })
   expect(readSettings({ baseStyle: 'raro', baseMargin: 99 })).toMatchObject({ baseStyle: 'full', baseMargin: 20 })
 })

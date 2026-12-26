@@ -2,7 +2,7 @@ import { Zip, ZipDeflate } from 'fflate'
 import type { Piece } from './division.ts'
 import { toDxf } from './export-dxf.ts'
 import { toStep } from './export-step.ts'
-import { toStl, toTriangles } from './export-stl.ts'
+import { toStl, toTriangles, turnOver } from './export-stl.ts'
 
 export const FORMATS = ['step', 'stl', 'dxf'] as const
 export type Format = (typeof FORMATS)[number]
@@ -23,7 +23,7 @@ export function pieceFile({ plate }: Piece, format: Format, name: string, code?:
   const make = {
     step: () => new TextEncoder().encode(toStep(plate, title)),
     dxf: () => new TextEncoder().encode(toDxf(plate)),
-    stl: () => toStl(toTriangles(plate)),
+    stl: () => toStl(plate.faceDown ? turnOver(toTriangles(plate), plate) : toTriangles(plate)),
   }
   return { name: `${title}.${format}`, bytes: make[format]() }
 }

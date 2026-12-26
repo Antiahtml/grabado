@@ -3,7 +3,7 @@ import { addCut, bedScale, divide, gridCuts, moveCut, pinHole, placeCut, pinLeng
 import { PRINTERS } from '../core/printers.ts'
 import { HEAVY_STEP, slug, FORMATS, type Format } from '../core/files.ts'
 import { packProject, PROJECT_EXTENSION, ProjectError, unpackProject } from '../core/project.ts'
-import { DEFAULTS, FULL, LIMITS, plateSize, thickness, type Settings } from '../core/settings.ts'
+import { DEFAULTS, FULL, LIMITS, jointHeight, plateSize, thickness, type Settings } from '../core/settings.ts'
 import { Casilla, Deslizador, Grupo, Medida, SelectorIdioma, Titulo } from './controles.tsx'
 import { decode } from './decode.ts'
 import { cambiarIdioma, idiomaInicial, t, type Idioma } from './textos/index.ts'
@@ -22,6 +22,10 @@ type Section = (typeof SECTIONS)[number]
 const COARSE_PIXEL = 0.25
 /** Por debajo de este grosor, en milímetros, una línea sin base se rompe con facilidad. */
 const BARE_WIDTH = 1
+/** Uniones más largas que esto, en milímetros, pueden descolgarse si se imprimen en el aire. */
+const LONG_JOINT = 10
+/** Con más uniones que estas compensa la base recortada. */
+const MANY_JOINTS = 100
 const LONG_SIDE = LIMITS.longSide
 /** Lo que ocupa cada tramo del relieve en un STEP, en MB. */
 const STEP_MB = 1.5e-3
@@ -247,8 +251,15 @@ export function App() {
     if (fresh && result.loose.length) {
       const wider = Math.min(LIMITS.baseMargin.max, s.baseMargin + 2)
       notices.push(bare
-        ? { key: 'loose', text: t.looseLines(result.loose.length), action: [t.useOutline, () => set({ baseStyle: 'outline' })] }
+        ? s.joinLoose || result.loose.length > MANY_JOINTS
+          ? { key: 'loose', text: s.joinLoose ? t.joinFailed(result.loose.length) : t.looseLines(result.loose.length), action: [t.useOutline, () => set({ baseStyle: 'outline' })] }
+          : { key: 'loose', text: t.looseLines(result.loose.length), action: [t.joinLoose, () => set({ joinLoose: true })] }
         : { key: 'loose', text: t.looseBase(result.loose.length), ...(wider > s.baseMargin && { action: [t.moreMargin(wider), () => set({ baseMargin: wider })] as [string, () => void] }) })
+    }
+    if (fresh && bare && s.joinLoose) {
+      const long = result.joints.filter((mm) => mm > LONG_JOINT).length
+      if (s.faceDown && long) notices.push({ key: 'air', text: t.longJoints(long, LONG_JOINT), action: [t.faceUp, () => set({ faceDown: false })] })
+      if (result.joints.length > MANY_JOINTS) notices.push({ key: 'many', text: t.manyJoints(result.joints.length), action: [t.useOutline, () => set({ baseStyle: 'outline' })] })
     }
     if (bare && s.minWidth < BARE_WIDTH) notices.push({ key: 'bare', text: t.thinBare, action: [t.useBareWidth(BARE_WIDTH), () => set({ minWidth: BARE_WIDTH })] })
     if (divided && s.pins && thinForPins(s)) {
@@ -359,6 +370,12 @@ export function App() {
           <p className="ayuda">{t.baseHints[s.baseStyle]}</p>
           {s.baseStyle === 'outline' && <Medida label={t.baseMargin} value={s.baseMargin} {...LIMITS.baseMargin} step={0.5} unit="mm" onChange={(baseMargin) => set({ baseMargin })} />}
           {bare && <Medida label={t.lineHeight} value={s.lineHeight} {...LIMITS.lineHeight} step={0.1} unit="mm" onChange={(lineHeight) => set({ lineHeight })} />}
+          {bare && <>
+            <Casilla label={t.joinLoose} checked={s.joinLoose} onChange={(joinLoose) => set({ joinLoose })} hint={t.joinHint} />
+            {s.joinLoose && <Medida label={t.joinHeight} value={s.joinHeight} {...LIMITS.joinHeight} step={0.1} unit="mm" onChange={(joinHeight) => set({ joinHeight })} />}
+            {s.joinLoose && fresh && <p className="ayuda">{t.joints(result.joints.length, jointHeight(s), s.lineHeight - jointHeight(s))}</p>}
+            <Casilla label={t.faceDown} checked={s.faceDown} onChange={(faceDown) => set({ faceDown })} hint={t.faceDownHint} />
+          </>}
           {!bare && <div className="par">
             <Medida label={t.base} value={s.base} {...LIMITS.base} step={0.1} unit="mm" onChange={(base) => set({ base })} />
             <Medida label={t.relief} value={s.relief} {...LIMITS.relief} step={0.1} unit="mm" onChange={(relief) => set({ relief })} />
@@ -446,7 +463,7 @@ export function App() {
               onChange={(on) => setFormats(FORMATS.filter((x) => (x === f ? on : formats.includes(x))))}
             />
           ))}
-          {formats.includes('step') && heaviest > HEAVY_STEP && <p className="nota">{t.heavyStep(heaviest * STEP_MB)}</p>}
+          {formats.includes('step') && (heaviest > HEAVY_STEP || (fresh && result.joints.length > MANY_JOINTS)) && <p className="nota">{t.heavyStep(heaviest * STEP_MB)}</p>}
           <button type="button" className="principal" disabled={!ready || !formats.length} onClick={() => void download('all')}>
             {t.downloadAll(divided || formats.length > 1)}
           </button>

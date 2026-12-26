@@ -1,3 +1,4 @@
+import type { Fused } from './joints.ts'
 import { contains, flatten, signedArea, type Loop, type Point } from './geometry.ts'
 
 export interface PlateSize { width: number; height: number; base: number; relief: number }
@@ -19,6 +20,10 @@ export interface Plate extends PlateSize {
   /** Contornos de la base: el rectángulo, la silueta recortada o ninguno. */
   edges: Loop[]
   bodies: Body[]
+  /** Sin base, pero con uniones entre los trozos sueltos: sustituye a `bodies` al generar los archivos. */
+  fused?: Fused
+  /** Los archivos salen con la cara que entinta contra la cama. */
+  faceDown?: boolean
   /** Zonas que entintan, a la altura base + relieve. */
   raised: Region[]
   /** Zonas que no entintan, a la altura de la base. */

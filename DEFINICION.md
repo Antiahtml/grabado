@@ -174,3 +174,14 @@ Tres dibujos sintéticos de 1600 × 1200 píxeles, en una matriz de 300 × 225 m
 - **Líneas finas sin base:** avisa si el trazo mínimo es menor de 1 mm. Ese valor es una estimación, pendiente de probar imprimiendo.
 - **Material:** muestra el volumen en macizo y el ahorro frente a la base completa. El laminador gastará menos si usa relleno parcial, así que el ahorro real puede variar.
 - **Pendiente de probar:** la impresión y la estampación de las dos opciones nuevas.
+
+## 17. Uniones y boca abajo (26 de diciembre de 2026)
+
+Dos casillas independientes, solo para «Sin base». Vienen desactivadas.
+
+- **Unir los trozos sueltos:** añade material solo entre cada trozo y el que tiene más cerca, hasta que todo queda en una pieza. Las uniones van por detrás, con 2 mm de grosor por defecto y como mucho el 60 % de la altura, para que no se entinten. La cara que entinta no cambia.
+- **Muchas uniones:** con más de 100, recomienda la base recortada, y STL en lugar de STEP. Con 334 uniones, FreeCAD no abrió el STEP en más de 6 minutos.
+- **Si no se pueden calcular con seguridad,** las líneas quedan como estaban y la aplicación lo avisa. En las pruebas solo pasó con el dibujo más denso a 80 mm.
+- **Imprimir boca abajo:** los archivos STEP y STL salen girados, no reflejados. El DXF y las vistas no cambian. Avisa de las uniones de más de 10 mm, que se imprimen en el aire. Ese valor es una estimación.
+- **Comprobado:** sólidos únicos y válidos en FreeCAD con 9, 26 y 53 uniones; en Bambu Studio, también con 334 y 1035.
+- **Pendiente de probar:** la resistencia de las uniones, el voladizo boca abajo y si la primera capa ensancha las líneas.

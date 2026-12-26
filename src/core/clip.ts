@@ -11,7 +11,7 @@ const MIN_AREA = 0.01
 const MIN_EDGE = 5e-4
 
 /** Tramo de una curva entre dos valores del parámetro. */
-function part(p: Segment['p'], t0: number, t1: number): Segment['p'] {
+export function part(p: Segment['p'], t0: number, t1: number): Segment['p'] {
   const mix = (a: Point, b: Point, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
   const blossom = (a: number, b: number, c: number) => {
     const q = [mix(p[0], p[1], a), mix(p[1], p[2], a), mix(p[2], p[3], a)]
@@ -20,9 +20,9 @@ function part(p: Segment['p'], t0: number, t1: number): Segment['p'] {
   return [blossom(t0, t0, t0), blossom(t0, t0, t1), blossom(t0, t1, t1), blossom(t1, t1, t1)]
 }
 
-/** Valores del parámetro en los que un tramo cruza la línea, en orden. */
-function crossings({ line, p }: Segment, axis: 0 | 1, at: number): number[] {
-  const [a, b, c, d] = p.map((q) => q[axis] - at)
+/** Valores del parámetro en los que un tramo cruza una recta, en orden. `side` da la distancia con signo a ella. */
+export function crossings({ line, p }: Segment, side: (q: Point) => number): number[] {
+  const [a, b, c, d] = p.map(side)
   if (Math.min(a, b, c, d) > 0 || Math.max(a, b, c, d) < 0) return []
   if (line) return a * d < 0 ? [a / (a - d)] : []
   // Entre los extremos de la curva cada cruce es único y se localiza por bisección.
@@ -35,7 +35,7 @@ function crossings({ line, p }: Segment, axis: 0 | 1, at: number): number[] {
     if (q > 0) turns.push((-B - Math.sqrt(q)) / (2 * A), (-B + Math.sqrt(q)) / (2 * A))
   }
   const stops = [0, ...turns.filter((t) => t > 0 && t < 1).sort((x, y) => x - y), 1]
-  const f = (t: number) => bezier(p, t)[axis] - at
+  const f = (t: number) => side(bezier(p, t))
   const out: number[] = []
   for (let i = 1; i < stops.length; i++) {
     let lo = stops[i - 1], hi = stops[i]
@@ -66,7 +66,7 @@ function clipHalf(loops: Loop[], axis: 0 | 1, sign: 1 | -1, near: number): Loop[
     for (const loop of loops) {
       const parts: { s: Segment; inside: boolean }[] = []
       for (const s of loop) {
-        const ts = [0, ...crossings(s, axis, at), 1]
+        const ts = [0, ...crossings(s, (q) => q[axis] - at), 1]
         for (let i = 1; i < ts.length; i++) {
           const p = ts.length === 2 ? s.p : part(s.p, ts[i - 1], ts[i])
           if (i > 1) p[0] = snap(p[0], axis, at)

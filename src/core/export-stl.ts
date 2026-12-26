@@ -37,6 +37,24 @@ export function toTriangles(plate: Plate, tolerance = 0.01): Vec[][] {
   }
   const cap = (rings: Point[][], z: number, flip = false) => fill(rings, (p) => at(p, z), flip)
 
+  if (plate.fused) {
+    const { pieces, bodies, height } = plate.fused
+    const points = pieces.map((s) => [...flatten([s], tolerance), s.p[3]])
+    for (const { walls: sides, caps } of bodies) {
+      for (const { piece, z0, z1 } of sides) {
+        // Todas las paredes se parten a la altura de la unión, para que sus vértices coincidan.
+        const levels = z0 < height && height < z1 ? [z0, height, z1] : [z0, z1]
+        for (let k = 1; k < levels.length; k++) {
+          for (let i = 1; i < points[piece].length; i++) wall(points[piece][i - 1], points[piece][i], levels[k - 1], levels[k])
+        }
+      }
+      for (const { z, up, rings } of caps) {
+        const flatRings = rings.map((r) => r.flatMap((s) => (s.back ? [...points[s.piece]].reverse() : points[s.piece]).slice(0, -1)))
+        cap(flatRings, z, !up)
+      }
+    }
+    return out
+  }
   for (const loop of plate.edges) edgeWalls(plate, loop).forEach(({ a, b, length, dir: [dx, dy], holes }, n) => {
     if (!holes.length) {
       const pts = [...flatten([loop[n]], tolerance), loop[(n + 1) % loop.length].p[0]]
@@ -78,6 +96,10 @@ export function toTriangles(plate: Plate, tolerance = 0.01): Vec[][] {
   for (const r of plate.floor) cap(rings(r), base)
   return out
 }
+
+/** Da la vuelta a la matriz, sin reflejarla: la cara que entinta queda abajo. */
+export const turnOver = (triangles: Vec[][], { width, base, relief }: Plate): Vec[][] =>
+  triangles.map((t) => t.map(([x, y, z]): Vec => [width - x, y, base + relief - z]))
 
 export function toStl(triangles: Vec[][]): Uint8Array {
   const buffer = new ArrayBuffer(84 + triangles.length * 50)

@@ -1,9 +1,10 @@
 import { clipLoops, type Rect } from './clip.ts'
 import { contains, flatten, signedArea, type Loop, type Point } from './geometry.ts'
+import { fuse } from './joints.ts'
 import { reverseMarks } from './marks.ts'
 import { BASE_INSET } from './silhouette.ts'
 import { buildPlate, usedLoops, type Plate, type Socket } from './plate.ts'
-import type { Settings, Size } from './settings.ts'
+import { jointHeight, type Settings, type Size } from './settings.ts'
 
 export interface PieceLayout extends Rect {
   /** Fila (letra) y columna (número), empezando arriba a la izquierda. */
@@ -191,6 +192,12 @@ export function cutPieces(loops: Loop[], size: Size, s: Settings, base?: Loop[],
   const { pieces, cutsX, cutsY } = division
   const bare = s.baseStyle === 'none', height = bare ? { base: 0, relief: s.lineHeight } : { base: s.base, relief: s.relief }
   const whole = buildPlate(loops, { ...size, ...height }, bare ? [] : s.baseStyle === 'outline' ? base : undefined)
+  if (bare) {
+    // Con las uniones, `base` son sus contornos; si no se pueden fundir, las líneas quedan como estaban.
+    const fused = s.joinLoose && base?.length ? fuse(whole, base, jointHeight(s)) : undefined
+    const plate = { ...whole, faceDown: s.faceDown, ...(fused && { fused, edges: base }) }
+    return [{ layout: pieces[0], plate, unlabelled: false }]
+  }
   if (!cutsX.length && !cutsY.length) return [{ layout: pieces[0], plate: whole, unlabelled: false }]
   const used = usedLoops(whole).map((i) => loops[i])
   return pieces.map((layout) => {
@@ -207,6 +214,10 @@ export function cutPieces(loops: Loop[], size: Size, s: Settings, base?: Loop[],
 /** Partes del dibujo que no están unidas a la mayor: al imprimir, cada una sale por separado. */
 export function looseParts(pieces: Piece[]): Loop[][] {
   return pieces.flatMap(({ plate, layout }) => {
+    if (plate.fused) return plate.fused.bodies
+      .map(({ ink }) => ({ loops: ink.map((i) => plate.loops[i]) }))
+      .map((b) => ({ ...b, area: b.loops.reduce((sum, l) => sum + signedArea(flatten(l, 0.05)), 0) }))
+      .sort((a, b) => b.area - a.area).slice(1).map((b) => b.loops)
     const parts = plate.bodies.map((b) => {
       const loops = b.raised.flatMap((r) => [r.outer, ...r.inner]).map((i) => plate.loops[i])
       const main = b.ground ? plate.edges[-1 - b.ground.outer] : plate.loops[b.raised[0].outer]

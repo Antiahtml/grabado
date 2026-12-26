@@ -6,6 +6,8 @@ import { checkDetail, toGray } from './core/image.ts'
 import { cropPixels, drawRotated, plateSize, rotatedSize, type Settings, type Size } from './core/settings.ts'
 import { silhouette } from './core/silhouette.ts'
 import type { Idioma } from './ui/textos/index.ts'
+import { buildPlate } from './core/plate.ts'
+import { findJoints, type Joints } from './core/joints.ts'
 import { gaussian, trace } from './core/trace.ts'
 
 interface Trace {
@@ -29,8 +31,10 @@ export interface PieceMesh {
 }
 export interface Result extends Trace {
   pieces: PieceMesh[]
-  /** Contorno de la base recortada. */
+  /** Contorno de la base recortada o de las uniones. */
   base?: Loop[]
+  /** Distancia, en milímetros, que salva cada unión entre trozos sueltos. */
+  joints: number[]
   baseStyle: Settings['baseStyle']
   /** Partes del dibujo que salen separadas de la mayor. */
   loose: Loop[][]
@@ -65,7 +69,7 @@ function pixels(s: Settings) {
 }
 
 const DIVISION = [
-  'baseStyle', 'baseMargin', 'lineHeight',
+  'baseStyle', 'baseMargin', 'lineHeight', 'joinLoose', 'joinHeight', 'faceDown',
   'base', 'relief', 'bedWidth', 'bedDepth', 'bedMargin', 'allowTurn', 'cutMode', 'cutsX', 'cutsY', 'pins', 'pinClearance', 'labels',
 ] as const satisfies (keyof Settings)[]
 
@@ -92,8 +96,18 @@ function outline(s: Settings): Trace {
 
 let rounded: { ink: Loop[]; margin: number; value: Loop[] } | undefined
 
-/** Contorno de la base recortada; nada con los otros tipos de base. */
-function baseOf({ loops, size }: Trace, s: Settings): Loop[] | undefined {
+let joined: { ink: Loop[]; value: Joints } | undefined
+
+function jointsOf({ loops, size }: Trace, s: Settings): Joints | undefined {
+  if (s.baseStyle !== 'none' || !s.joinLoose) return undefined
+  if (joined?.ink !== loops) joined = { ink: loops, value: findJoints(buildPlate(loops, { ...size, base: 0, relief: s.lineHeight }, [])) }
+  return joined.value
+}
+
+/** Contorno de la base recortada o de las uniones; nada en los demás casos. */
+function baseOf(traced: Trace, s: Settings): Loop[] | undefined {
+  const { loops, size } = traced
+  if (s.baseStyle === 'none') return jointsOf(traced, s)?.loops
   if (s.baseStyle !== 'outline') return undefined
   if (rounded?.ink !== loops || rounded.margin !== s.baseMargin) {
     rounded = { ink: loops, margin: s.baseMargin, value: silhouette(loops, size, s.baseMargin) }
@@ -113,7 +127,7 @@ function mesh({ layout, plate, unlabelled }: Piece): PieceMesh {
   const positions = new Float32Array(triangles.length * 9)
   let at = 0
   for (const t of [...dark, ...triangles.filter((t) => !isDark(t))]) for (const v of t) for (const x of v) positions[at++] = x
-  return { layout, unlabelled, positions, darkVertices: dark.length * 3, segments: plate.loops.reduce((n, l) => n + l.length, 0) }
+  return { layout, unlabelled, positions, darkVertices: dark.length * 3, segments: plate.fused?.pieces.length ?? plate.loops.reduce((n, l) => n + l.length, 0) }
 }
 
 function run(s: Settings): Result {
@@ -121,10 +135,11 @@ function run(s: Settings): Result {
   const traced = outline(s), { loops, size } = traced
   const base = baseOf(traced, s)
   const cut = cutPieces(loops, size, s, base)
+  const fused = cut[0]?.plate.fused
   const ink = surface(loops), all = size.width * size.height
-  const volume = s.baseStyle === 'none' ? ink * s.lineHeight : (base ? surface(base) : all) * s.base + ink * s.relief
+  const volume = s.baseStyle === 'none' ? ink * s.lineHeight + (fused ? fused.area * fused.height : 0) : (base ? surface(base) : all) * s.base + ink * s.relief
   return {
-    ...traced, base, baseStyle: s.baseStyle, loose: s.baseStyle === 'full' ? [] : looseParts(cut), pieces: cut.map(mesh),
+    ...traced, base: s.baseStyle === 'none' && !fused ? undefined : base, joints: fused ? jointsOf(traced, s)!.gaps : [], baseStyle: s.baseStyle, loose: s.baseStyle === 'full' ? [] : looseParts(cut), pieces: cut.map(mesh),
     volume: volume / 1000, fullVolume: (all * s.base + ink * s.relief) / 1000, milliseconds: performance.now() - start,
   }
 }

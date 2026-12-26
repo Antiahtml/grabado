@@ -8,7 +8,7 @@ const CELLS = 1200, MIN_CELL = 0.15
 /** Los huecos de la base más pequeños que esto, en mm², se rellenan: ahorran poco y la debilitan. */
 const MIN_HOLE = 25
 /** Radio con el que se redondean los rincones, en mm: las ranuras de menos del doble se rellenan. */
-const ROUNDING = 1
+export const ROUNDING = 1
 /** Lo que se separa la base del canto y de los cortes: menos que el relieve, para que sus paredes no coincidan. */
 export const BASE_INSET = 0.005
 
@@ -18,12 +18,7 @@ export function silhouette(ink: Loop[], size: Size, margin: number): Loop[] {
   const cell = Math.max(MIN_CELL, Math.max(size.width, size.height) / CELLS)
   const reach = Math.max(margin, 2 * cell), rounding = Math.max(ROUNDING, 3 * cell), pad = reach + rounding + 3 * cell
   const w = Math.ceil((size.width + 2 * pad) / cell), h = Math.ceil((size.height + 2 * pad) / cell)
-  const far = distances(raster(ink, w, h, cell, pad), w, h)
-  // Se amplía un poco más de lo pedido y se vuelve a reducir: así se cierran las ranuras finas.
-  const grown = (reach + rounding) / cell
-  const back = distances(Uint8Array.from(far, (d) => (d > grown * grown ? 1 : 0)), w, h)
-  // Se traza como si fuera una imagen: oscuro donde hay base. Media celda compensa medir entre centros.
-  const data = back.map((d) => Math.min(255, Math.max(0, 128 + (rounding / cell + 0.5 - Math.sqrt(d)) * 20)))
+  const data = grow(raster(ink, w, h, cell, pad, new Uint8Array(w * h)), w, h, reach / cell, rounding / cell)
   const loops = trace({ width: w, height: h, data }, { threshold: 128, blur: 0, tolerance: 0.5, minArea: 1, widthMm: w * cell, mirror: false })
     .map((l) => l.map((s) => ({ line: s.line, p: s.p.map(([x, y]) => [x - pad, y - pad]) as Segment['p'] })))
   const shapes = loops.map((loop) => ({ loop, points: flatten(loop, 0.05) })).map((l) => ({ ...l, area: signedArea(l.points) }))
@@ -34,10 +29,20 @@ export function silhouette(ink: Loop[], size: Size, margin: number): Loop[] {
   return clipLoops(kept, all, { width: Infinity, height: Infinity }, BASE_INSET, true)
 }
 
-/** Celdas que toca el dibujo. La fila 0 es la de arriba. */
-function raster(loops: Loop[], w: number, h: number, cell: number, pad: number): Uint8Array {
-  const out = new Uint8Array(w * h)
-  const rows: number[][] = Array.from({ length: h }, () => [])
+/**
+ * Amplía una forma `reach` celdas y devuelve una imagen para trazarla: oscuro donde hay material.
+ * Se amplía `rounding` de más y se vuelve a reducir: así se cierran las ranuras finas.
+ */
+export function grow(mask: Uint8Array, w: number, h: number, reach: number, rounding: number): Float64Array {
+  const far = distances(mask, w, h), grown = reach + rounding
+  const back = distances(Uint8Array.from(far, (d) => (d > grown * grown ? 1 : 0)), w, h)
+  // Media celda compensa medir entre centros.
+  return back.map((d) => Math.min(255, Math.max(0, 128 + (rounding + 0.5 - Math.sqrt(d)) * 20)))
+}
+
+/** Marca con `value` las celdas que toca el dibujo. La fila 0 es la de arriba. */
+export function raster<T extends Uint8Array | Int32Array>(loops: Loop[], w: number, h: number, cell: number, pad: number, out: T, value = 1): T {
+  const rows = new Map<number, number[]>()
   const at = ([x, y]: Point): Point => [(x + pad) / cell, h - (y + pad) / cell]
   for (const loop of loops) {
     const pts = flatten(loop, 0.05).map(at)
@@ -47,28 +52,38 @@ function raster(loops: Loop[], w: number, h: number, cell: number, pad: number):
       const n = Math.ceil(Math.hypot(bx - ax, by - ay) * 2) || 1
       for (let k = 0; k < n; k++) {
         const x = Math.floor(ax + ((bx - ax) * k) / n), y = Math.floor(ay + ((by - ay) * k) / n)
-        if (x >= 0 && x < w && y >= 0 && y < h) out[y * w + x] = 1
+        if (x >= 0 && x < w && y >= 0 && y < h) out[y * w + x] = value
       }
       const y0 = Math.min(ay, by), y1 = Math.max(ay, by)
-      for (let r = Math.max(0, Math.ceil(y0 - 0.5)); r < h && r + 0.5 < y1; r++) rows[r].push(ax + ((r + 0.5 - ay) / (by - ay)) * (bx - ax))
+      for (let r = Math.max(0, Math.ceil(y0 - 0.5)); r < h && r + 0.5 < y1; r++) {
+        const x = ax + ((r + 0.5 - ay) / (by - ay)) * (bx - ax), row = rows.get(r)
+        if (row) row.push(x)
+        else rows.set(r, [x])
+      }
     })
   }
   rows.forEach((xs, r) => {
     xs.sort((a, b) => a - b)
     for (let i = 0; i + 1 < xs.length; i += 2) {
-      for (let x = Math.max(0, Math.ceil(xs[i] - 0.5)); x < w && x + 0.5 < xs[i + 1]; x++) out[r * w + x] = 1
+      for (let x = Math.max(0, Math.ceil(xs[i] - 0.5)); x < w && x + 0.5 < xs[i + 1]; x++) out[r * w + x] = value
     }
   })
   return out
 }
 
-/** Distancia al cuadrado, en celdas, de cada celda a la marcada más cercana (Felzenszwalb y Huttenlocher). */
-function distances(mask: Uint8Array, w: number, h: number): Float64Array {
+/**
+ * Distancia al cuadrado, en celdas, de cada celda a la marcada más cercana (Felzenszwalb y Huttenlocher).
+ * Con `labels`, además escribe en cada celda la etiqueta de esa celda marcada.
+ */
+export function distances(mask: ArrayLike<number>, w: number, h: number, labels?: Int32Array): Float64Array {
   const FAR = 1e12
-  const out = Float64Array.from(mask, (m) => (m ? 0 : FAR))
-  const n = Math.max(w, h), f = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1)
+  const out = Float64Array.from(mask, (m: number) => (m ? 0 : FAR))
+  const n = Math.max(w, h), f = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1), names = new Int32Array(n)
   const pass = (start: number, step: number, length: number) => {
-    for (let i = 0; i < length; i++) f[i] = out[start + i * step]
+    for (let i = 0; i < length; i++) {
+      f[i] = out[start + i * step]
+      if (labels) names[i] = labels[start + i * step]
+    }
     let k = 0
     v[0] = 0
     z[0] = -Infinity
@@ -87,6 +102,7 @@ function distances(mask: Uint8Array, w: number, h: number): Float64Array {
     for (let q = 0, i = 0; q < length; q++) {
       while (z[i + 1] < q) i++
       out[start + q * step] = (q - v[i]) ** 2 + f[v[i]]
+      if (labels) labels[start + q * step] = names[v[i]]
     }
   }
   for (let x = 0; x < w; x++) pass(x, w, h)
