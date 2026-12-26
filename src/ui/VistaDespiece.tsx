@@ -1,0 +1,106 @@
+import { useEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent } from 'react'
+import type { Division } from '../core/division.ts'
+import type { Size } from '../core/settings.ts'
+import type { Result } from '../worker.ts'
+import { t } from './textos/index.ts'
+import { fit, inkPath, useBox } from './useCanvas.ts'
+
+export type Axis = 'x' | 'y'
+interface Props {
+  result: Result
+  size: Size
+  division: Division
+  /** Solo se pueden mover los cortes manuales. `mm` se mide desde la izquierda o desde abajo. */
+  onMove?: (axis: Axis, index: number, mm: number) => void
+}
+
+/** Matriz vista por la cara que entinta, con los cortes, los códigos y los pasadores. */
+export function VistaDespiece({ result, size, division, onMove }: Props) {
+  const [ref, box] = useBox<HTMLDivElement>()
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const svg = useRef<SVGSVGElement>(null)
+  const grip = useRef(0)
+  const k = fit(size.width, size.height, box)
+  const w = size.width * k, h = size.height * k
+  const ink = useMemo(() => inkPath(result.loops), [result.loops])
+  const plateWidth = result.size.width
+
+  useEffect(() => {
+    if (!w || !h) return
+    const dpr = Math.min(2, devicePixelRatio), c = canvas.current!, ctx = c.getContext('2d')!
+    c.width = Math.round(w * dpr)
+    c.height = Math.round(h * dpr)
+    const s = c.width / plateWidth
+    ctx.setTransform(s, 0, 0, -s, 0, c.height)
+    ctx.fillStyle = '#a3a3a3'
+    ctx.fill(ink, 'evenodd')
+  }, [ink, w, h, plateWidth])
+
+  const cuts = [
+    ...division.cutsX.map((at, index) => ({ axis: 'x' as const, index, at, px: at * k, from: at, max: size.width })),
+    ...division.cutsY.map((at, index) => ({ axis: 'y' as const, index, at, px: h - at * k, from: size.height - at, max: size.height })),
+  ]
+  const pointer = (axis: Axis, e: PointerEvent) => {
+    const r = svg.current!.getBoundingClientRect()
+    return axis === 'x' ? (e.clientX - r.left) / k : (r.bottom - e.clientY) / k
+  }
+
+  return (
+    <div className="lienzo" ref={ref}>
+      <div className="hoja" style={{ width: w, height: h }}>
+        <canvas ref={canvas} aria-hidden="true" />
+        <svg ref={svg} className="despiece" width={w} height={h} role="group" aria-label={t.piecesAlt(division.pieces.length)}>
+          {division.pieces.map((p) => {
+            const pw = p.width * k, ph = p.height * k, x = p.x * k, y = h - (p.y + p.height) * k
+            const font = Math.min(22, pw / 3, ph / 2)
+            const small = Math.min(12, pw / 9)
+            const roomy = pw > 90 && ph > 52
+            return (
+              <g key={p.code} className={p.fits ? 'pieza' : 'pieza no-cabe'}>
+                <rect x={x} y={y} width={pw} height={ph} />
+                <text x={x + pw / 2} y={y + ph / 2 - (roomy ? 6 : -font / 3)} fontSize={font} fontWeight="700">{p.code}</text>
+                {roomy && <text x={x + pw / 2} y={y + ph / 2 + 13} fontSize={small}>{t.pieceSize(p.width, p.height)}</text>}
+                {roomy && p.turned && ph > 72 && <text x={x + pw / 2} y={y + ph / 2 + 29} fontSize={small}>{t.turned}</text>}
+              </g>
+            )
+          })}
+          {division.pins.map((p, i) => {
+            const d = division.depth * k, x = p.x * k, y = h - p.y * k
+            return p.vertical
+              ? <line key={i} className="pasador" x1={x} x2={x} y1={y - d} y2={y + d} />
+              : <line key={i} className="pasador" x1={x - d} x2={x + d} y1={y} y2={y} />
+          })}
+          {cuts.map(({ axis, index, at, px, from, max }) => {
+            const line = axis === 'x' ? { x1: px, x2: px, y1: 0, y2: h } : { x1: 0, x2: w, y1: px, y2: px }
+            const number = axis === 'x' ? index + 1 : division.cutsY.length - index
+            const step = (e: KeyboardEvent) => {
+              const d = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]
+              if (!d) return
+              e.preventDefault()
+              onMove!(axis, index, at + d * (e.shiftKey ? 10 : 1))
+            }
+            return (
+              <g key={axis + index} className={`corte ${axis}`} {...(onMove && {
+                tabIndex: 0, role: 'slider', 'aria-label': t.cutName(axis, number),
+                'aria-orientation': axis === 'x' ? 'horizontal' : 'vertical',
+                'aria-valuemin': 0, 'aria-valuemax': Math.round(max), 'aria-valuenow': Math.round(from),
+                'aria-valuetext': t.cutAt(axis, from), onKeyDown: step,
+                onPointerDown: (e: PointerEvent) => {
+                  e.currentTarget.setPointerCapture(e.pointerId)
+                  grip.current = at - pointer(axis, e)
+                },
+                onPointerMove: (e: PointerEvent) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) onMove(axis, index, pointer(axis, e) + grip.current)
+                },
+              })}>
+                <line {...line} />
+                {onMove && <line className="agarre" {...line} />}
+                {onMove && <circle cx={axis === 'x' ? px : 12} cy={axis === 'x' ? 12 : px} r="7" />}
+              </g>
+            )
+          })}
+        </svg>
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,98 @@
+import { DEFAULT_FIT } from './trace.ts'
+
+/** Recorte en fracciones (0 a 1) de la imagen ya girada. */
+export interface Crop { x: number; y: number; w: number; h: number }
+
+export interface Settings {
+  threshold: number
+  brightness: number
+  contrast: number
+  /** Suavizado, en píxeles. */
+  blur: number
+  /** Error máximo del contorno, en píxeles. */
+  tolerance: number
+  /** Manchas y poros menores que esta superficie se eliminan, en mm². */
+  minArea: number
+  invert: boolean
+  mirror: boolean
+  /** Grados, en sentido horario. */
+  rotation: number
+  crop: Crop
+  /** Lado mayor de la matriz, en milímetros. */
+  longSide: number
+  base: number
+  relief: number
+  /** Trazo más fino que se puede imprimir, en milímetros. */
+  minWidth: number
+  thicken: boolean
+  /** Superficie de impresión y margen que se deja libre en cada lado, en milímetros. */
+  bedWidth: number
+  bedDepth: number
+  bedMargin: number
+  allowTurn: boolean
+  cutMode: 'grid' | 'manual'
+  /** Cortes manuales, en fracciones del ancho y del alto, de menor a mayor. */
+  cutsX: number[]
+  cutsY: number[]
+  pins: boolean
+  /** Lo que el agujero supera al diámetro del pasador. */
+  pinClearance: number
+  labels: boolean
+}
+
+export const FULL: Crop = { x: 0, y: 0, w: 1, h: 1 }
+
+export const DEFAULTS: Settings = {
+  threshold: 128, brightness: 0, contrast: 0, ...DEFAULT_FIT, minArea: 0.1,
+  invert: false, mirror: true, rotation: 0, crop: FULL,
+  longSide: 150, base: 3, relief: 2, minWidth: 0.5, thicken: false,
+  bedWidth: 256, bedDepth: 256, bedMargin: 5, allowTurn: true,
+  cutMode: 'grid', cutsX: [], cutsY: [], pins: true, pinClearance: 0.2, labels: true,
+}
+
+/** Valores admitidos, tanto en los controles como al abrir un proyecto. */
+export const LIMITS = {
+  threshold: { min: 1, max: 254 }, brightness: { min: -100, max: 100 }, contrast: { min: -100, max: 100 },
+  blur: { min: 0, max: 6 }, tolerance: { min: 0.1, max: 2 }, minArea: { min: 0, max: 10 }, rotation: { min: 0, max: 360 },
+  longSide: { min: 20, max: 2000 }, base: { min: 0.6, max: 30 }, relief: { min: 0.4, max: 15 }, minWidth: { min: 0.1, max: 3 },
+  bedWidth: { min: 80, max: 1000 }, bedDepth: { min: 80, max: 1000 }, bedMargin: { min: 0, max: 25 }, pinClearance: { min: 0, max: 1 },
+} as const
+
+export interface Size { width: number; height: number }
+
+/** Tamaño del rectángulo que contiene la imagen una vez girada. */
+export function rotatedSize({ width, height }: Size, degrees: number): Size {
+  const a = (degrees * Math.PI) / 180
+  const c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a))
+  return { width: Math.round(width * c + height * s), height: Math.round(width * s + height * c) }
+}
+
+export function cropPixels(rotated: Size, crop: Crop) {
+  const x = Math.round(crop.x * rotated.width), y = Math.round(crop.y * rotated.height)
+  return {
+    x, y,
+    width: Math.max(8, Math.min(rotated.width - x, Math.round(crop.w * rotated.width))),
+    height: Math.max(8, Math.min(rotated.height - y, Math.round(crop.h * rotated.height))),
+  }
+}
+
+/** Medidas de la matriz en milímetros, siempre con la proporción de la imagen recortada. */
+export function plateSize(source: Size, s: Settings): Size {
+  const { width, height } = cropPixels(rotatedSize(source, s.rotation), s.crop)
+  const k = s.longSide / Math.max(width, height)
+  return { width: width * k, height: height * k }
+}
+
+/** Dibuja la imagen girada sobre blanco, desplazada para mostrar solo el recorte. */
+export function drawRotated(
+  ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D, bitmap: ImageBitmap,
+  degrees: number, dx = 0, dy = 0, scale = 1,
+) {
+  const r = rotatedSize(bitmap, degrees)
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height)
+  ctx.setTransform(scale, 0, 0, scale, (r.width / 2 - dx) * scale, (r.height / 2 - dy) * scale)
+  ctx.rotate((degrees * Math.PI) / 180)
+  ctx.drawImage(bitmap, -bitmap.width / 2, -bitmap.height / 2)
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+}

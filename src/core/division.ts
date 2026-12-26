@@ -1,0 +1,160 @@
+import { clipLoops, type Rect } from './clip.ts'
+import type { Loop } from './geometry.ts'
+import { reverseMarks } from './marks.ts'
+import { buildPlate, usedLoops, type Plate, type Socket } from './plate.ts'
+import type { Settings, Size } from './settings.ts'
+
+export interface PieceLayout extends Rect {
+  /** Fila (letra) y columna (número), empezando arriba a la izquierda. */
+  code: string
+  row: number
+  col: number
+  fits: boolean
+  /** Solo cabe en la cama girada 90°. */
+  turned: boolean
+  sockets: Socket[]
+}
+
+/** Junta entre dos piezas vecinas, para dibujar sus pasadores. */
+export interface Pin { x: number; y: number; vertical: boolean }
+
+export interface Division {
+  /** Posición de los cortes en milímetros, sin contar los bordes. */
+  cutsX: number[]
+  cutsY: number[]
+  pieces: PieceLayout[]
+  pins: Pin[]
+  /** Profundidad de cada agujero; 0 si no hay pasadores. */
+  depth: number
+  /** Los pasadores están activados pero no caben en la base o en las piezas. */
+  pinsImpossible: boolean
+}
+
+/** Filamento de 1,75 mm, usado como pasador. */
+export const PIN = 1.75
+const DEPTH = 8, MIN_DEPTH = 4
+/** Pared mínima por encima y por debajo del agujero: imprescindible y recomendable. */
+const THIN_WALL = 0.3, GOOD_WALL = 0.8
+const PIN_SPACING = 80
+const ENGRAVING = 0.4
+/** Separación mínima entre cortes, en milímetros. */
+export const MIN_PIECE = 20
+
+export const pinHole = (s: Settings) => PIN + s.pinClearance
+export const thinForPins = (s: Settings) => s.base < pinHole(s) + 2 * GOOD_WALL
+/** El pasador se corta un poco más corto que los dos agujeros juntos. */
+export const pinLength = (depth: number) => Math.floor(2 * depth - 1)
+
+const usable = (s: Settings) => ({ width: s.bedWidth - 2 * s.bedMargin, depth: s.bedDepth - 2 * s.bedMargin })
+
+/** Menor cuadrícula regular cuyas piezas caben en la cama. */
+export function gridCount(size: Size, s: Settings): { cols: number; rows: number } {
+  const bed = usable(s)
+  const count = (w: number, d: number) => ({
+    cols: Math.max(1, Math.ceil(size.width / w - 1e-6)), rows: Math.max(1, Math.ceil(size.height / d - 1e-6)),
+  })
+  const straight = count(bed.width, bed.depth)
+  if (!s.allowTurn) return straight
+  const turned = count(bed.depth, bed.width)
+  return turned.cols * turned.rows < straight.cols * straight.rows ? turned : straight
+}
+
+const even = (n: number) => Array.from({ length: n - 1 }, (_, i) => (i + 1) / n)
+
+/** Cortes de la cuadrícula, en fracciones del tamaño de la matriz. */
+export function gridCuts(size: Size, s: Settings) {
+  const { cols, rows } = gridCount(size, s)
+  return { cutsX: even(cols), cutsY: even(rows) }
+}
+
+/** A, B… Z, AA, AB… */
+export function rowName(row: number): string {
+  let name = ''
+  for (let n = row + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name
+  return name
+}
+
+/** Reparte la matriz en piezas. No toca el dibujo: solo calcula posiciones. */
+export function divide(size: Size, s: Settings): Division {
+  const cuts = s.cutMode === 'grid' ? gridCuts(size, s) : s
+  const cutsX = cuts.cutsX.map((f) => f * size.width), cutsY = cuts.cutsY.map((f) => f * size.height)
+  const xs = [0, ...cutsX, size.width], ys = [0, ...cutsY, size.height]
+  const bed = usable(s)
+  const fits = (w: number, h: number) => w <= bed.width + 1e-6 && h <= bed.depth + 1e-6
+  const pieces: PieceLayout[] = []
+  for (let row = 0; row < ys.length - 1; row++) {
+    const j = ys.length - 2 - row
+    for (let col = 0; col < xs.length - 1; col++) {
+      const width = xs[col + 1] - xs[col], height = ys[j + 1] - ys[j]
+      const straight = fits(width, height), turned = !straight && s.allowTurn && fits(height, width)
+      pieces.push({
+        code: rowName(row) + (col + 1), row, col, x: xs[col], y: ys[j], width, height,
+        fits: straight || turned, turned, sockets: [],
+      })
+    }
+  }
+
+  const radius = pinHole(s) / 2
+  const shortest = Math.min(...pieces.flatMap((p) => [p.width, p.height]))
+  // Con esta profundidad, los agujeros de dos lados vecinos nunca se encuentran.
+  const depth = Math.min(DEPTH, shortest / 2 - radius - 1)
+  const wanted = s.pins && pieces.length > 1
+  const possible = depth >= MIN_DEPTH && s.base >= 2 * (radius + THIN_WALL) - 1e-9
+  const pins: Pin[] = []
+  if (wanted && possible) {
+    const corner = depth + radius + 1
+    const spots = (length: number) => {
+      const span = length - 2 * corner
+      if (span < 10) return [length / 2]
+      const n = Math.max(2, Math.ceil(span / PIN_SPACING) + 1)
+      return Array.from({ length: n }, (_, i) => corner + (span * i) / (n - 1))
+    }
+    const hole = (side: Socket['side'], at: number): Socket => ({ side, at, z: s.base / 2, radius, depth })
+    for (const p of pieces) {
+      const right = p.col < xs.length - 2, left = p.col > 0, above = p.row > 0, below = p.row < ys.length - 2
+      for (const v of spots(p.height)) {
+        if (right) { p.sockets.push(hole('right', v)); pins.push({ x: p.x + p.width, y: p.y + v, vertical: false }) }
+        if (left) p.sockets.push(hole('left', v))
+      }
+      for (const u of spots(p.width)) {
+        if (above) { p.sockets.push(hole('top', u)); pins.push({ x: p.x + u, y: p.y + p.height, vertical: true }) }
+        if (below) p.sockets.push(hole('bottom', u))
+      }
+    }
+  }
+  return { cutsX, cutsY, pieces, pins, depth: pins.length ? depth : 0, pinsImpossible: wanted && !possible }
+}
+
+export interface Piece { layout: PieceLayout; plate: Plate; /** Se pidió código, pero no cabe. */ unlabelled: boolean }
+
+/** Corta el relieve y prepara cada pieza, con sus agujeros y su código, lista para exportar. */
+export function cutPieces(loops: Loop[], size: Size, s: Settings, division = divide(size, s)): Piece[] {
+  const whole = buildPlate(loops, { ...size, base: s.base, relief: s.relief })
+  if (division.pieces.length === 1) return [{ layout: division.pieces[0], plate: whole, unlabelled: false }]
+  const used = usedLoops(whole).map((i) => loops[i])
+  return division.pieces.map((layout) => {
+    const { width, height, code, sockets } = layout
+    const plate = buildPlate(clipLoops(used, layout, size), { width, height, base: s.base, relief: s.relief })
+    const shapes = s.labels ? reverseMarks(code, width, height, division.depth) : []
+    return {
+      layout, unlabelled: s.labels && !shapes.length,
+      plate: { ...plate, sockets, engraving: { depth: Math.min(ENGRAVING, s.base / 3), shapes } },
+    }
+  })
+}
+
+/** Mueve un corte (en fracciones) sin acercarlo demasiado a sus vecinos. `total` es el lado en milímetros. */
+export function moveCut(cuts: number[], index: number, mm: number, total: number): number[] {
+  const low = (cuts[index - 1] ?? 0) * total + MIN_PIECE, high = (cuts[index + 1] ?? 1) * total - MIN_PIECE
+  const next = low > high ? (low + high) / 2 : Math.min(high, Math.max(low, mm))
+  return cuts.map((c, i) => (i === index ? next / total : c))
+}
+
+/** Añade un corte en mitad de la franja más ancha; `undefined` si quedarían piezas demasiado pequeñas. */
+export function addCut(cuts: number[], total: number): number[] | undefined {
+  const edges = [0, ...cuts, 1]
+  let widest = 1
+  for (let i = 2; i < edges.length; i++) if (edges[i] - edges[i - 1] > edges[widest] - edges[widest - 1] + 1e-9) widest = i
+  if ((edges[widest] - edges[widest - 1]) * total < 2 * MIN_PIECE) return undefined
+  return [...cuts, (edges[widest] + edges[widest - 1]) / 2].sort((a, b) => a - b)
+}

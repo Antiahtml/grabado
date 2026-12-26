@@ -1,0 +1,163 @@
+# Definición del proyecto
+
+Aplicación web que convierte imágenes en matrices de estampación en relieve para imprimir en 3D, similares a las de linograbado.
+
+**Estado:** aprobada el 25 de diciembre de 2026, con cambio de estilo visual.
+
+## 1. Uso
+
+- **Público:** general, sin conocimientos previos de 3D.
+- **Estampación:** a mano, sobre papel y tela.
+- **Impresora de referencia:** Bambu Lab P2S, de filamento. Configurable para otras.
+- **Tintas:** una sola en la primera versión.
+- **Dispositivos:** sobre todo ordenador; adaptada a tableta y móvil.
+
+## 2. Imagen
+
+- **Formatos:** JPG, PNG, SVG, PSD y AI.
+  - PSD y AI se leen como imagen final, sin capas editables.
+  - Los AI deben estar guardados con compatibilidad PDF. Falta comprobarlo en el navegador.
+- **Resultado:** blanco y negro por umbral, sin grises. Lo negro queda en relieve y entinta.
+- **Ajustes:** umbral, brillo, contraste, suavizado, eliminar motas, invertir, recortar y girar.
+- **Efecto espejo:** automático, con opción de desactivarlo.
+- **Detalles demasiado finos:** la aplicación avisa y ofrece engrosarlos. Nunca modifica el dibujo sin consentimiento.
+- **Imagen con poca resolución para el tamaño elegido:** la aplicación avisa.
+
+## 3. Generación del relieve
+
+- Se aceptan imágenes de píxeles y vectoriales.
+- En las de píxeles, la aplicación traza el contorno automáticamente. En los SVG se aprovechan los contornos existentes cuando sea posible.
+- Un control de **fidelidad del contorno** va de «fiel al píxel» a «suave», con vista previa.
+- Las paredes del relieve son verticales.
+
+## 4. Matriz
+
+- **Tamaño:** ampliable o reducible manteniendo las proporciones, aunque supere la cama de impresión.
+- **Base:** 3 mm por defecto, editable.
+- **Relieve:** 2 mm por defecto, editable. Se suma a la base: 5 mm en total.
+- **Extras opcionales:** marco, marcas de registro, esquinas redondeadas, asa y texto en el reverso.
+
+## 5. Cama y división en piezas
+
+- **Cama:** lista de impresoras y medidas libres, con margen de seguridad.
+- **División:** automática cuando la matriz no cabe, sin cambiar sus dimensiones totales.
+- **Giro:** las piezas pueden girarse si así se reduce su número.
+- **Tipos de corte, a elección del usuario:**
+  1. Cuadrícula regular.
+  2. Cortes rectos que se pueden mover a mano.
+  3. Cortes que siguen los blancos del dibujo.
+- **Unión:** pasadores por el canto.
+  - Trozos de filamento de 1,75 mm, con holgura ajustable.
+  - Al dividir, avisar si la base es demasiado fina y sugerir 5 mm.
+  - Los cortes que siguen los blancos encajan por su forma, sin pasadores.
+- **Identificación:** código (A1, A2...) y flecha de orientación en el reverso.
+
+## 6. Vistas
+
+1. Imagen procesada.
+2. Matriz en 3D.
+3. Despiece, con la posición de cada pieza.
+4. Simulación de la estampa final.
+
+## 7. Descarga
+
+- **STEP:** formato CAD 3D principal. Puede ser lento con imágenes muy detalladas; se probará al principio.
+- **DXF:** contornos 2D para CAD, láser o CNC.
+- **STL:** alternativa compatible con cualquier programa de impresión.
+- Archivos sueltos o en un ZIP, con un plano de montaje en PDF.
+- **Proyecto:** archivo descargable que permite continuar más tarde. Sin cuentas de usuario.
+
+## 8. Técnica
+
+- React, TypeScript y Three.js.
+- Todo se procesa en el navegador: las imágenes no salen del dispositivo.
+- La carpeta permanece en iCloud Drive. Se intentará que las dependencias no se sincronicen.
+- Repositorio público en GitHub desde el 26 de diciembre de 2026.
+- Licencia MIT.
+
+## 9. Diseño
+
+- **Carácter:** mezcla de scrapbooking, fanzine de los ochenta y sketchbook.
+- **Estilo elegido:** «Mesa de corte». Papeles rasgados y pegados sobre una base de corte verde, rótulos a máquina, avisos escritos a mano y título con letras recortadas.
+- **Organización:** una sola pantalla con controles y vista previa.
+- Idiomas: castellano, catalán, gallego, euskera y aranés. Convendría una revisión por hablantes nativos.
+- Nombre provisional: «Grabado».
+
+## 10. Fases
+
+Primera versión:
+
+1. **Prueba técnica (hecha):** de imagen a contorno, y de contorno a STEP, DXF y STL. Incluye medir el límite de detalle del STEP.
+2. **Imagen y matriz (hecha):** subida, ajustes, avisos, medidas y vista 3D.
+3. **División (hecha):** cama, cuadrícula, cortes móviles, pasadores y despiece.
+4. **Descarga (hecha):** archivos, plano de montaje y proyecto guardable.
+5. **Acabado (hecha):** diseño, idiomas, tableta y móvil.
+
+Segunda versión: cortes que siguen los blancos.
+
+Más adelante, si interesa: tramas para simular grises y varias tintas.
+
+## 11. Resultados de la prueba técnica (25 de diciembre de 2026)
+
+Tres dibujos sintéticos de 1600 × 1200 píxeles, en una matriz de 300 × 225 mm:
+
+| | Simple | Medio | Denso |
+|---|---|---|---|
+| Contornos | 18 | 377 | 1383 |
+| Diferencia con el original | 0,07 % | 0,84 % | 2,93 % |
+| STEP | 0,4 MB | 23,6 MB | 73,8 MB |
+| DXF | 0,1 MB | 2,9 MB | 9,1 MB |
+| STL | 0,4 MB | 10 MB | 32,6 MB |
+| Apertura del STEP en FreeCAD | 0,2 s | 12 s | No terminó de validarse en 240 s |
+
+- Los tres formatos se generan con curvas reales a partir de píxeles; solo el STL las convierte en segmentos, con un error máximo de 0,01 mm.
+- STEP simple y medio: sólidos válidos y cerrados en FreeCAD.
+- DXF: los tres sin errores en ezdxf.
+- STL: los tres sin aristas abiertas. El medio también se comprobó en Bambu Studio.
+- **Límite:** el STEP pesa demasiado con dibujos muy densos. La aplicación debería avisar y recomendar STL.
+- **Pendiente:** probar con dibujos reales, en el navegador y con una impresión física.
+
+## 12. Estado de la fase 2 (25 de diciembre de 2026)
+
+- Hecho: subida de JPG, PNG, SVG, PSD y AI, ajustes, giro y recorte, medidas proporcionales, avisos, engrosado opcional, vista de la estampa y vista 3D.
+- Los SVG se convierten en píxeles (3000 de lado mayor) y se vuelven a trazar. No se aprovechan todavía sus contornos originales.
+- El trazo mínimo imprimible es de 0,5 mm por defecto, editable.
+- **Sin fase asignada:** los extras opcionales de la matriz (marco, marcas de registro, esquinas, asa y texto en el reverso).
+- **Pendiente de probar:** AI y PSD creados con Illustrator y Photoshop, dibujos reales, y Safari y Firefox.
+- El aspecto actual es provisional.
+
+## 13. Estado de la fase 3 (26 de diciembre de 2026)
+
+- **Cama:** lista de impresoras, medidas libres, margen de 5 mm por lado y giro de piezas de 90°.
+- **Cuadrícula:** piezas iguales, las menos posibles.
+- **Cortes a mano:** se arrastran, se mueven con el teclado o se escriben en milímetros. Se pueden añadir y quitar. Van de lado a lado de la matriz y dejan al menos 20 mm entre ellos. Si una pieza no cabe, la aplicación la marca y avisa, sin mover los cortes.
+- **Pasadores:** agujeros de 8 mm de profundidad en cada canto, a un máximo de 80 mm entre sí. Holgura de 0,2 mm por defecto. La aplicación indica cuántos trozos de filamento hacen falta y de qué largo.
+  - Con una base de menos de unos 3,6 mm avisa y ofrece cambiarla a 5 mm. Por debajo de unos 2,6 mm no los pone.
+- **Reverso:** código y flecha hundidos 0,4 mm. Las letras son filas y los números, columnas, empezando arriba a la izquierda por la cara que entinta.
+- **Vistas:** despiece con medidas, y 3D con las piezas juntas o separadas, también por debajo.
+- En cada corte, el relieve se retira 0,01 mm por lado para que los archivos sean válidos. Las medidas totales no cambian.
+- **Comprobado:** STEP de piezas simples y medias válido en FreeCAD, y dos STL correctos en Bambu Studio. Los STL del dibujo denso cierran sin aristas abiertas.
+- **Pendiente de probar:** encaje real de los pasadores, legibilidad del código impreso, y Safari y Firefox.
+- Los extras de la matriz (marco, marcas de registro, esquinas, asa y texto en el reverso) siguen sin fase asignada.
+
+## 14. Estado de la fase 4 (26 de diciembre de 2026)
+
+- **Archivos:** STEP, STL y DXF, a elegir. STEP y STL vienen marcados. Se descargan juntos en un ZIP o pieza a pieza.
+- **DXF:** solo el contorno de la pieza y el relieve, sin agujeros ni códigos.
+- **Plano de montaje:** PDF en A4 con el conjunto por las dos caras, material, pasos y lista de piezas. Va en el ZIP cuando la matriz está dividida y también se descarga aparte.
+- **Proyecto:** archivo `.grabado` con la imagen original, los ajustes y los formatos elegidos. Se abre como una imagen más. Si está dañado, la aplicación avisa y conserva lo que había abierto.
+- **Aviso de STEP pesado:** a partir de unos 30 MB por pieza, recomienda STL.
+- Bibliotecas añadidas: fflate (ZIP) y pdf-lib (PDF), ambas con licencia MIT.
+- **Comprobado:** ZIP íntegros, DXF sin errores en ezdxf y las descargas en la versión compilada, con los archivos interceptados en la página. El ZIP más pesado (dibujo denso, tres formatos) ocupa 26 MB y tarda unos 3 segundos.
+- **Pendiente de probar:** guardar en disco desde Safari, Firefox y móvil, e impresión real.
+- Los extras de la matriz siguen sin fase asignada.
+
+## 15. Estado de la fase 5 (26 de diciembre de 2026)
+
+- **Diseño:** estilo «Mesa de corte» en toda la aplicación. Las tipografías van dentro de la web, sin pedir nada a otros servidores. Sus licencias (OFL-1.1 y Apache-2.0) están en `public/licencias-fuentes.txt`.
+- **Idiomas:** castellano, catalán, gallego, euskera y aranés en la aplicación, los errores y el plano de montaje. Se elige el del navegador; si no está, castellano. El cambio a mano se recuerda en ese navegador.
+- **Traducciones sin revisar por hablantes nativos.** Las de euskera y aranés son las que más lo necesitan.
+- **Tableta y móvil:** en pantallas estrechas y con el móvil tumbado, la vista queda siempre visible y los controles se abren por secciones. En pantallas táctiles, los botones y campos son más grandes.
+- **Comprobado:** 53 pruebas automáticas, la versión compilada, los cinco idiomas sin textos cortados en ordenador, tableta y móvil simulados, el plano en los cinco idiomas y el foco del teclado en la portada.
+- **Pendiente de probar:** móvil y tableta reales, Safari y Firefox.
+- Los extras de la matriz siguen sin fase asignada.
