@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
-import { addCut, bedScale, divide, gridCuts, moveCut, pinHole, placeCut, pinLength, thinForPins } from '../core/division.ts'
+import { addCut, bedScale, divide, gridCuts, manualCuts, moveCut, pinHole, placeCut, pinLength, thinForPins } from '../core/division.ts'
 import { PRINTERS } from '../core/printers.ts'
 import { HEAVY_STEP, slug, FORMATS, type Format } from '../core/files.ts'
 import { packProject, PROJECT_EXTENSION, ProjectError, unpackProject } from '../core/project.ts'
@@ -252,7 +252,8 @@ export function App() {
   /** Con el ratón, el corte se coloca en la vista. Con el teclado, se añade en medio de la franja más ancha. */
   const chooseTool = (axis: Axis, keyboard: boolean) => {
     setMode('manual', axis)
-    const added = keyboard && addCut(axis === 'x' ? s.cutsX : s.cutsY, side[axis])
+    const { cutsX, cutsY } = manualCuts(size, s)
+    const added = keyboard && addCut(axis === 'x' ? cutsX : cutsY, side[axis])
     if (added) {
       setCuts(axis, added)
     }
@@ -263,7 +264,8 @@ export function App() {
     if (id === 'cuts' && !on && cutting) setTool('size')
   }
   const setMode = (cutMode: Settings['cutMode'], axis: Axis = 'x') => {
-    set({ cutMode })
+    // Al pasar a mano se conserva la división que se ve.
+    set(cutMode === 'manual' ? { cutMode, ...manualCuts(size, s) } : { cutMode })
     setTool(cutMode === 'manual' ? axis : 'size')
     setPanel(cutMode === 'manual' ? 'tool' : 'division')
     if (cutMode !== 'manual') return

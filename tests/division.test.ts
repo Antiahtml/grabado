@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { findCrossings } from '../src/core/check.ts'
 import { clipLoops } from '../src/core/clip.ts'
-import { addCut, bedScale, cutPieces, divide, gridCount, moveCut, placeCut, rowName, spotForCut, type Piece } from '../src/core/division.ts'
+import { addCut, bedScale, cutPieces, divide, gridCount, manualCuts, moveCut, placeCut, rowName, spotForCut, type Piece } from '../src/core/division.ts'
 import { toStep } from '../src/core/export-step.ts'
 import { toTriangles } from '../src/core/export-stl.ts'
 import { flatten, signedArea, type Loop } from '../src/core/geometry.ts'
@@ -83,6 +83,18 @@ describe('reparto', () => {
         }))
       }
     }
+  })
+
+  it('al pasar a cortes a mano conserva las piezas de la cuadrícula', () => {
+    // Los cortes guardados de antes no cuentan: manda lo que se ve.
+    for (const s of [with_(), with_({ bedWidth: 90 }), with_({ cutsX: [0.2] }), with_({ bedWidth: 500, bedDepth: 500, cutsX: [0.2] })]) {
+      expect(divide(square, { ...s, cutMode: 'manual', ...manualCuts(square, s) })).toEqual(divide(square, s))
+    }
+    expect(divide(square, with_()).pieces.length).toBeGreaterThan(1)
+  })
+
+  it('no toca los cortes si ya eran a mano', () => {
+    expect(manualCuts(square, with_({ cutMode: 'manual', cutsX: [0.2], cutsY: [] }))).toEqual({ cutsX: [0.2], cutsY: [] })
   })
 
   it('mueve y añade cortes sin crear piezas minúsculas', () => {

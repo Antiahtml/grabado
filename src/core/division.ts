@@ -78,6 +78,10 @@ export function gridCuts(size: Size, s: Settings) {
   return { cutsX: even(cols), cutsY: even(rows) }
 }
 
+/** Los cortes que se ven ahora, listos para seguir a mano: los de la cuadrícula o los que ya se habían puesto. */
+export const manualCuts = (size: Size, s: Settings) =>
+  s.cutMode === 'grid' ? gridCuts(size, s) : { cutsX: s.cutsX, cutsY: s.cutsY }
+
 /** A, B… Z, AA, AB… */
 export function rowName(row: number): string {
   let name = ''
